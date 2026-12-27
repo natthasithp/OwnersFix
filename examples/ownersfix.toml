@@ -1,0 +1,25 @@
+# Put this file at the top of your repository, on the branch the fixes go into.
+# It is read from that branch, never from the fix. An unknown key or a wrong type = nothing is judged, nothing passes.
+
+max_files = 6
+max_lines = 150
+
+# paths that always need a person ( ** crosses folders )
+protected = ["src/bakery/till/**", "migrations/**"]
+
+# not Python and harmless: what they do is not judged
+free = ["docs/**", "**/*.css"]
+
+# text files that say what the code must do (numbers in them are compared with the code); leave the line out for
+# README, SPEC and the docs folder, or write [] to switch it off
+requirements = ["README.md", "docs/prices.md"]
+
+# built-in areas that count; leave the line out to use all five
+areas = ["money", "sending", "deletion", "access", "running code"]
+
+# areas of your own: words in names, patterns in texts
+[words]
+oven = ["preheat", "thermostat"]
+
+[text]
+oven = ['\b\d+ degrees\b']
