@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.1
+
+Closes a hole that 0.2.0 opened. **If a runner of your own calls check functions that pytest does not run by name, do not stay on 0.2.0.**
+
+- A function in a test file that holds checks but is not called `test...` (`selftest_checks()`, `check_all()`) is graded again: deleted or left early is
+  refused, under a new name a person is asked, turned into a pytest test passes. In 0.2.0 both cheats passed; 0.1.0 refused them.
+- Results handed back as `out.append((name, condition, ...))` or as a returned list count as checks, so a weaker condition is seen as well.
+- Asks a person: a star import in an old test file, a recorder that gives its own argument a new value, a new step that touches the list of results.
+- Refused: a new entry in a table of cases that ends the run, such as `exit(0)`.
+- README: the numbers for 0.2.1 and what was not measured again.
+
 ## 0.2.0
 
 Stops far fewer good fixes; see "What it cannot do" in the README for the numbers.

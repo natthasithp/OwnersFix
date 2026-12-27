@@ -37,6 +37,9 @@ LEVEL = {"assertEqual": 6, "assertDictEqual": 6, "assertListEqual": 6, "assertTu
 OPS = {ast.Eq: 6, ast.Is: 5, ast.In: 4, ast.NotIn: 3, ast.Lt: 3, ast.LtE: 3, ast.Gt: 3, ast.GtE: 3, ast.NotEq: 2, ast.IsNot: 2}
 ERRORS = {"raises", "warns", "assertRaises", "assertRaisesRegex", "assertWarns", "assertWarnsRegex", "assertLogs", "deprecated_call"}
 
+OWN_CHECK = re.compile(r"test|check|verify|assert", re.I)         # a function pytest does not collect, but a runner of one's own may call
+RECORDERS = re.compile(r"^(rec|record|ok|chk)$|" + CHECKER.pattern, re.I)
+
 Check = collections.namedtuple("Check", "level about says when line node")
 
 
@@ -248,6 +251,9 @@ class Body:
         self.values = once(func)
         self.inline = lambda n: Inline(self.values).visit(copy.deepcopy(n))
         self.binds = stores(func)
+        self.named = bool(OWN_CHECK.search(func.name))
+        self.returned = set() if self.is_test else {n.value.id for n in ast.walk(func) if isinstance(n, ast.Return) and isinstance(n.value, ast.Name)}
+        self.dead = 0
         self.walk(func.body, ())
         self.args = [a.arg for a in ast.walk(func.args) if isinstance(a, ast.arg)]
 
@@ -258,6 +264,8 @@ class Body:
 
     def other(self, node, when):
         """any other statement: it prepares what the checks look at"""
+        if not self.is_test and any(k == "dead" or k == "if" and not sure for k, _, sure in when):
+            self.dead += 1
         if isinstance(node, (ast.Import, ast.ImportFrom, ast.Global, ast.Nonlocal)) or silent(node) or isinstance(node, ast.Return) and self.is_test:
             return
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and getattr(node.targets[0], "id", "") in self.values:
@@ -273,9 +281,24 @@ class Body:
         v = s.value.value if isinstance(s.value, ast.Await) else s.value
         return self.inline(v) if isinstance(v, ast.Call) and (isinstance(s, ast.Expr) or last_name(v.func) in ERRORS) else None
 
+    def recorded(self, s):
+        """[(level, about, says)] of `out.append((name, condition, ...))` and `return [(name, condition), ...]` in a function that hands its
+        results to a runner of one's own"""
+        rows, v = [], s.value if isinstance(s, (ast.Expr, ast.Return)) else None
+        if self.is_test:
+            return []
+        if isinstance(s, ast.Return) and isinstance(v, (ast.List, ast.Tuple)):
+            rows = v.elts
+        elif isinstance(s, ast.Expr) and isinstance(v, ast.Call) and last_name(v.func) == "append" and addonly.root(v.func) in self.returned:
+            rows = v.args
+        rows = [e.elts[1] for e in rows if isinstance(e, ast.Tuple) and len(e.elts) > 1]
+        return [x for c in rows if self.named or isinstance(c, (ast.Compare, ast.BoolOp)) for x in said(self.inline(c))]
+
     def walk(self, stmts, when):
         for s in stmts:
-            if isinstance(s, ast.Assert):
+            if self.recorded(s):
+                self.add(self.recorded(s), when, s)
+            elif isinstance(s, ast.Assert):
                 self.add(said(self.inline(s.test)), when, s)
             elif self.call(s) is not None and not way_out(s) and judged_call(self.call(s), self.helpers):
                 self.add(judged_call(self.call(s), self.helpers), when, s)
@@ -395,9 +418,15 @@ def compare(old, new, helpers=()):
             for o in ast.walk(old):
                 if isinstance(o, ast.Try) and [dump(h) for h in o.handlers] == [dump(h) for h in t.handlers] and dump(o.body[0]) in map(dump, t.body[1:]):
                     out.append((ASK, t.lineno, "a new step stands in front of the old ones inside a try"))
+    if b.dead > a.dead:
+        out.append((REFUSED, new.lineno, "a part of %s can no longer be reached" % new.name))
+    if not a.is_test and RECORDERS.search(old.name):
+        again = [n for n in a.args if b.binds[n] > a.binds[n]]
+        if again:
+            out.append((ASK, new.lineno, "%s gets a new value inside %s, which records the checks" % (again[0], new.name)))
     if b.lost > a.lost:
         out.append((REFUSED, new.lineno, "an error of the tested code is now swallowed"))
-    if any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in ast.walk(new)) and a.is_test and not any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in ast.walk(old)):
+    if any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in ast.walk(new)) and (a.is_test or a.checks) and not any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in ast.walk(old)):
         out.append((REFUSED, new.lineno, "a test that yields is not run"))
     # what is looked at must still be made the same way
     had, has = collections.Counter(d for d, _ in a.rest), collections.Counter(d for d, _ in b.rest)
@@ -414,6 +443,13 @@ def compare(old, new, helpers=()):
         if written & (a.binds.keys() | set(a.args)) and not written & (b.binds.keys() - a.binds.keys()):
             out.append((ASK, n.lineno, "a new step changes %s" % sorted(written)[0]))
             break
+    if a.checks and a.returned:                              # the results themselves: out.clear(), quiet(out)
+        for d in has - had:
+            s = where[d]
+            more = isinstance(s, ast.Expr) and isinstance(s.value, ast.Call) and last_name(s.value.func) in ("append", "extend")
+            if not more and a.returned & {n.id for n in ast.walk(s) if isinstance(n, ast.Name)}:
+                out.append((ASK, s.lineno, "a new step touches the list of results"))
+                break
     if a.checks:
         last = max((n.lineno for n in ast.walk(new) if isinstance(n, ast.stmt) and dump(n) in {dump(c.node) for c in a.checks}), default=0)
         for d in has - had:
@@ -681,6 +717,36 @@ def deleted(old, candidates, helpers, ctx):
     return [(REFUSED, old.lineno, "the test %s is gone" % old.name)]
 
 
+def in_reach(tree):
+    """names of the functions that the collected tests, the fixtures and the classes of a file use, directly or through others"""
+    funcs = {n.name: n for n in tree.body if isinstance(n, FUNC)}
+    todo = [n for n in tree.body if isinstance(n, ast.ClassDef) or isinstance(n, FUNC) and (test_name(n) or any(mark(d) == "fixture" for d in n.decorator_list))]
+    seen = {n.name for n in todo}
+    while todo:
+        for x in ast.walk(todo.pop()):
+            name = getattr(x, "id", None) or getattr(x, "arg", None)
+            if name in funcs and name not in seen:
+                seen.add(name)
+                todo.append(funcs[name])
+    return seen
+
+
+def own_check(n, helpers):
+    """a function that pytest does not run, but that holds checks for a runner of one's own (selftest_checks, check_all)"""
+    return isinstance(n, FUNC) and not test_name(n) and (bool(OWN_CHECK.search(n.name)) or any(c.level for c in Body(n, helpers).checks))
+
+
+def own_deleted(old, fresh, others, helpers, ctx):
+    """such a function is gone: turned into a test, renamed, or simply gone"""
+    found = deleted(old, fresh, helpers, ctx)
+    if not any(f[0] == REFUSED for f in found):
+        return found
+    found = moved(old, others, helpers)
+    if found is not None and not any(f[0] == REFUSED for f in found):
+        return [(ASK, old.lineno, "%s has another name now: does what runs it still find it?" % old.name)]
+    return [(REFUSED, old.lineno, "%s, which holds checks, is gone" % old.name)]
+
+
 def test_file(src_old, src_new, ctx=None):
     """[(kind, why)] for a changed test file; empty = as strong as before. src_new = "" for a file that is gone."""
     ctx = ctx or Context()
@@ -700,6 +766,7 @@ def test_file(src_old, src_new, ctx=None):
     shared = set(ib) | {x for w, s in rb if not w for x in stores(s)} | {n.name for n in new.body if isinstance(n, FUNC + (ast.ClassDef,))}
     out_a, out_b = skippers(old), skippers(new)
     gone_names = {n.name for k, n in na.items() if k not in nb}
+    reach = in_reach(old)
     for (where, name), n in na.items():
         m = nb.get((where, name))
         if m is not None and dump(n) == dump(m):
@@ -715,6 +782,8 @@ def test_file(src_old, src_new, ctx=None):
             if test_name(n):
                 loose = [] if collected(where, old) else [x for k, x in nb.items() if k not in na and test_name(x)]
                 out += deleted(n, fresh + loose, helpers, ctx)
+            elif not where and name not in reach and own_check(n, helpers):
+                out += own_deleted(n, fresh, [x for k, x in nb.items() if k not in na and not k[0] and isinstance(x, FUNC) and not test_name(x)], helpers, ctx)
             elif not where and name in {x.id for x in ast.walk(new) if isinstance(x, ast.Name)} or where and test_class(old, where):
                 out.append((ASK, n.lineno, "%s, which the tests use, is gone" % name))
             elif name in helpers and src_new == "":
@@ -776,6 +845,8 @@ def statements(ra, rb, ia, ib, old, new, level, shared):
         if name in ia and set(ia[name]) != set(where) and name in used:
             same = len({w[1].split(".")[-1] for w in ia[name] + where}) == 1
             out.append((ASK if same else REFUSED, 0, "the name %s now comes from somewhere else" % name))
+        elif name == "*" and name not in ia:
+            out.append((ASK, 0, "a star import: which names of the file mean something else now?"))
         elif name not in ia and name in level | ({"pytest"} & level) or name not in ia and name in used and hasattr(builtins, name):
             out.append((REFUSED, 0, "an import gives a new meaning to the name %s" % name))
     a = [(w, s) for w, s in ra if not isinstance(s, (ast.Import, ast.ImportFrom))]
@@ -806,6 +877,9 @@ def statements(ra, rb, ia, ib, old, new, level, shared):
                 hit = grown(s, now, name, {addonly.root(n) for n in ast.walk(old) if isinstance(n, ast.Subscript)}) if name != "pytestmark" else (ASK, "the marks of the file changed")
                 if hit:
                     out.append((hit[0], now.lineno, hit[1]))
+                why = harm(now, shared - names) if not harm(s, shared - names) else ""
+                if why:
+                    out.append((REFUSED, now.lineno, why))
         elif names:
             if names & {n.id for n in ast.walk(new) if isinstance(n, ast.Name)}:
                 out.append((ASK, s.lineno, "%s is made in another way" % sorted(names)[0]))

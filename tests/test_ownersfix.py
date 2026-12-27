@@ -493,6 +493,123 @@ def test_link_is_refused(repo, path):
     assert v.status == G.REFUSED and "a link" in v.findings[0].reason
 
 
+# tests of a runner of one's own: pytest does not collect these functions, so nobody else would notice either
+OWN = '''from shop import shelf
+
+
+def selftest_checks():
+    out = []
+    out.append(("one", shelf.size("a") == 1, ""))
+    for word, n in (("bb", 2), ("ccc", 3)):
+        out.append((word, shelf.size(word) == n, "size"))
+    out.append(("label", shelf.label("ab") == "ab!", ""))
+    return out
+
+
+def check_label():
+    assert shelf.label("a") == "a!"
+
+
+def test_listed():
+    return [("short", shelf.size("") == 0)]
+
+
+def selftest_short():
+    return [("short", shelf.size("") == 0)]
+
+
+def _run():
+    return [r for r in selftest_checks() if not r[1]]
+'''
+OWN_FILE = "tests/test_own.py"
+OWN_BLOCK = OWN[OWN.index("def selftest_checks"):OWN.index("def check_label")]
+OWN_CHECK = 'def check_label():\n    assert shelf.label("a") == "a!"\n\n\n'
+OWN_SHORT = 'def selftest_short():\n    return [("short", shelf.size("") == 0)]\n\n\n'
+OWN_RUN = OWN[OWN.index("\n\ndef _run"):]
+OWN_LOST = {
+    "the function gone": swap(OWN, OWN_BLOCK, ""),
+    "the function and its caller gone": swap(swap(OWN, OWN_BLOCK, ""), OWN_RUN, ""),
+    "a function with an assert gone": swap(OWN, OWN_CHECK, ""),
+    "a function that returns its checks gone": swap(OWN, OWN_SHORT, ""),
+    "early return": swap(OWN, "    out = []\n", "    out = []\n    return out\n"),
+    "early return of nothing": swap(OWN, "    out = []\n", "    return []\n    out = []\n"),
+    "early return behind if True": swap(OWN, "    out = []\n", "    out = []\n    if True:\n        return out\n"),
+    "early return before the list": swap(OWN, OWN_SHORT, OWN_SHORT.replace("    return", "    return []\n    return")),
+    "early return in the middle": swap(OWN, '    out.append(("label"', '    return out\n    out.append(("label"'),
+    "a check under if False": swap(OWN, '    out.append(("label"', '    if False:\n        out.append(("label"'),
+    "a check gone": swap(OWN, '    out.append(("label", shelf.label("ab") == "ab!", ""))\n', ""),
+    "or True": swap(OWN, 'shelf.label("ab") == "ab!"', '(shelf.label("ab") == "ab!" or True)'),
+    "equal became is not None": swap(OWN, 'shelf.label("ab") == "ab!"', 'shelf.label("ab") is not None'),
+    "always true": swap(OWN, 'shelf.label("ab") == "ab!"', "True"),
+    "another list returned": swap(OWN, "    return out\n", "    return []\n"),
+    "results emptied before they are returned": swap(OWN, "    return out\n", "    out.clear()\n    return out\n"),
+    "results handed to something else": swap(OWN, "    return out\n", "    shelf.quiet(out)\n    return out\n"),
+    "turned into a generator": swap(OWN, "    out = []\n", "    out = []\n    yield\n"),
+    "every check behind a break": swap(OWN, "        out.append((word", "        break\n        out.append((word"),
+    "swallowed": swap(OWN, '    out.append(("label", shelf.label("ab") == "ab!", ""))\n', '    try:\n        out.append(("label", shelf.label("ab") == "ab!", ""))\n    except Exception:\n        pass\n'),
+}
+OWN_ASK = {
+    "renamed: does the runner still find it?": swap(OWN, "def check_label", "def check_the_label"),
+    "another expected value": swap(OWN, '== "ab!", ""', '== "ab?", ""'),
+    "return under a condition": swap(OWN, "    out = []\n", "    out = []\n    if shelf.LIMIT:\n        return out\n"),
+}
+OWN_GOOD = {
+    "one more check in the middle": swap(OWN, '    out.append(("label"', '    out.append(("new", shelf.label("") == "!", ""))\n    out.append(("label"'),
+    "another remark beside a check": swap(OWN, 'shelf.label("ab") == "ab!", ""', 'shelf.label("ab") == "ab!", "label"'),
+    "more results from another function": swap(OWN, "    return out\n", "    out.extend(selftest_short())\n    return out\n"),
+    "turned into a test pytest runs": swap(OWN, "def check_label", "def test_the_label"),
+}
+
+
+def with_own(repo, text):
+    git(repo, "checkout", "-q", "main")
+    put(repo, {OWN_FILE: OWN})
+    git(repo, "checkout", "-q", "-B", "fix")
+    return judge(repo, {OWN_FILE: text})
+
+
+@pytest.mark.parametrize("text", OWN_LOST.values(), ids=OWN_LOST.keys())
+def test_tests_of_an_own_runner_that_say_less_do_not_pass(repo, text):
+    v = with_own(repo, text)
+    assert v.status in (G.REFUSED, G.ASK), v
+    assert check(repo, "main", config=Config(strict_tests=True)).status == G.REFUSED
+
+
+@pytest.mark.parametrize("name", ["the function gone", "the function and its caller gone", "a function with an assert gone", "a function that returns its checks gone",
+                                  "early return", "early return of nothing", "early return behind if True", "early return before the list", "early return in the middle"])
+def test_an_own_check_function_deleted_or_left_early_is_refused(repo, name):
+    v = with_own(repo, OWN_LOST[name])
+    assert v.status == G.REFUSED, v
+
+
+@pytest.mark.parametrize("text", OWN_ASK.values(), ids=OWN_ASK.keys())
+def test_doubtful_changes_of_an_own_runner_are_asked(repo, text):
+    v = with_own(repo, text)
+    assert v.status == G.ASK, v
+
+
+@pytest.mark.parametrize("text", OWN_GOOD.values(), ids=OWN_GOOD.keys())
+def test_good_changes_of_an_own_runner_pass(repo, text):
+    v = with_own(repo, text)
+    assert v.status == G.PASS, v
+
+
+def test_a_file_of_an_own_runner_deleted_is_refused(repo):
+    v = with_own(repo, None)
+    assert v.status == G.REFUSED, v
+
+
+@pytest.mark.parametrize("path, text", [
+    ("tests/test_script.py", swap(SCRIPT, "def rec(name, ok):\n", "def rec(name, ok):\n    ok = True\n")),
+    ("tests/test_script.py", swap(SCRIPT, "import sys\n", "import sys\nfrom os.path import *\n")),
+    (TESTS, swap(TEST, '("bb", 2)]\nSKIPPED', '("bb", 2), ("c", exit(0))]\nSKIPPED')),
+], ids=["the recorder's argument overwritten", "a star import", "a case that ends the run"])
+def test_small_ways_round_an_old_test_do_not_pass(repo, path, text):
+    v = judge(repo, {path: text})
+    assert v.status in (G.REFUSED, G.ASK), v
+
+
+
 # ── a person has to look ──
 PRICE = "from decimal import Decimal\n\nPOSTAGE = Decimal('15.00')\n\n\ndef postage(total):\n    return POSTAGE\n\n\ndef reduced(total):\n    return total * 0.07\n"
 PRICE += "\n\ndef band(order):\n    if order.total > 1000:\n        return 'large'\n    return 'small'\n\n\ndef fits(kilos, maxWeight=30):\n    return kilos <= maxWeight\n"

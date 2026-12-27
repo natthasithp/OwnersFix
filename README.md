@@ -65,6 +65,9 @@ computed name is no matter; calling a method by one is. Words you add yourself a
 | different, and the code alone cannot tell whether that is right: another expected value or input, a new step or stand-in (mock) before a check, a check under a new condition | ask a person |
 | weaker: a check, a case or a test gone, skipped, swallowed or out of reach; `==` turned into `in`, `is not None` or `or True`; a wider error or tolerance | refused |
 
+A function that pytest does not run by itself, but that holds checks for a runner of your own (`selftest_checks()`, `check_all()`, results handed
+back as `out.append((name, condition))`), is judged the same way: gone, or left early, is refused. Under a new name a person is asked.
+
 A brand-new test may be written like any other code: classes, helpers, decorators, loops. Refused is only what stays changed for the
 tests after it: a module or a shared table it writes to, a fixture for every test, a hook, a way to end the run. An added `return`,
 `sys.exit(0)`, second function of the same name or emptied list removes no line and is refused all the same.
@@ -112,6 +115,20 @@ of the repository is imported, run or checked out. Links, submodules, invisible 
   changed what an old test says, or a settings file, a lock file or another file that is not Python, and only a person knows whether that is
   right. In 23 of them a sensitive word was the only reason. The weakened tests are mechanical changes; a person trying hard will find others.
   Of 30 invented changes about money, access and the like, the first run let 4 pass that needed a person (0.1.0: 1); those are repaired since.
+- **0.2.0 had a hole; use 0.2.1.** In a test file it did not grade functions that pytest does not run by name. Where a runner of your own calls
+  them, deleting such a function or leaving it early passed as "pass"; 0.1.0 refused that. The table above did not show it, because its projects use
+  pytest names. Measured on a private code base that has such a runner (settings: only the test rules, no areas):
+
+  | | 0.2.0 | 0.2.1 |
+  |---|---|---|
+  | 167 weakened tests, the set that showed the hole: got through | 20 | 0 |
+  | 167 more, made after the repair: got through | not measured | 0 |
+  | 127 good fixes of that code: stopped | 96 | 96 |
+  | 128 good fixes of 8 public projects (another draw than above, default settings): stopped | 74 | 74 |
+
+  The table further up was not measured again with 0.2.1. Two known gaps stay: a new line in a helper that raises inside an old `try` which swallows it,
+  and a standard-library call built to empty a list of cases (`operator.methodcaller`). Results collected in another way than
+  `out.append((name, condition))` or a returned list, for example in a dictionary, are compared more coarsely: a change is asked about, not graded.
 
 ## How this differs
 
