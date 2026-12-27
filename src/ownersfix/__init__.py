@@ -1,5 +1,5 @@
 """OwnersFix: checks a fix an AI made by itself before the fix may go in."""
-__version__ = "0.2.1"
+__version__ = "0.3.0"
 
 from .config import Config, ConfigError  # noqa: E402
 from .guard import Finding, Verdict, check  # noqa: E402

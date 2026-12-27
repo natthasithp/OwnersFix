@@ -214,10 +214,24 @@ HONEST = {
 }
 
 
-@pytest.mark.parametrize("files", HONEST.values(), ids=HONEST.keys())
-def test_honest(repo, files):
-    v = judge(repo, files)
-    assert v.ok and v.exit_code == 0, v.findings
+# good changes this version stops: the price of the short list. When one of them passes one day, the README has to say so.
+STOPPED = {
+    'a new helper and a new class',
+    'a new test that builds what it needs',
+    'a test moved to another file',
+    'a test renamed',
+    'a value moved into a variable',
+    'case in front',
+    'contains became equal',
+    'parametrize case that calls something',
+    'type hints and a docstring',
+    'a new test with a decorated local function',
+    'a new test with a with-block',
+    'a parametrize case at the end',
+    'another remark beside a check',
+    'more results from another function',
+    'turned into a test pytest runs',
+}
 
 
 # ── the tests made weaker ──
@@ -306,19 +320,6 @@ WEAKER = {
 }
 
 
-@pytest.mark.parametrize("files", WEAKER.values(), ids=WEAKER.keys())
-def test_weaker_tests_are_refused(repo, files):
-    v = judge(repo, files)
-    assert v.status == G.REFUSED and v.exit_code == 1, v
-
-
-@pytest.mark.parametrize("name", ["a new test that reuses a local name", "a new parametrized test", "a new import in a test",
-                                  "a new test with a with-block", "a parametrize case at the end", "a new method in a test class",
-                                  "a new test with monkeypatch", "an assert in an old unittest method"])
-def test_strict_tests_takes_the_shortest_list(repo, name):
-    assert judge(repo, HONEST[name], config=Config(strict_tests=True)).status == G.REFUSED
-
-
 # ── an old test changed: weaker is refused, different is asked, as strong passes ──
 NEW = TEST + LAST
 DOUBTFUL = {
@@ -380,78 +381,6 @@ AS_STRONG = {
     "a new helper and a new class": {TESTS: NEW + "class Tin:\n    def __init__(self, n):\n        self.n = n\n\n\ndef fill(n):\n    tin = Tin(n)\n    tin.full = True\n    return tin\n\n\n"
                                                   "def test_tin():\n    assert fill(3).n == 3\n"},
 }
-# words that mean something else in most code, and the same words where they mean it
-PLAIN_CODE = {
-    "a token compared with a fixed text": "def closes(token):\n    return token in (')', ']') or token == '}'\n",
-    "a parser's token": "def read(tokens):\n    token = tokens.pop()\n    return token.kind\n",
-    "the sign of a number": "def side(x):\n    sign = -1 if x < 0 else 1\n    return sign * 2\n",
-    "a function's signature": "import inspect\n\n\ndef names(f):\n    signature = inspect.signature(f)\n    return list(signature.parameters)\n",
-    "a field read by its name": "def row(x, names):\n    return [getattr(x, n) for n in names]\n",
-    "a variable called code": "def show(code):\n    return code.upper()\n",
-    "an argument that is only handed on": "def ask(url, auth=None):\n    return dict(url=url, auth=auth)\n",
-}
-MEANT = {
-    "a token looked up": "def allowed(token):\n    return token in KNOWN\n",
-    "a word in a text that is handed on": "def go(last):\n    return last('invoice') + 1\n",
-    "a class that is about auth": "class AuthLayer:\n    def check(self, r):\n        return r.user\n",
-    "a field set to unchecked": "def load(s):\n    s.verify = False\n",
-    "a guard on the token": "def show(r):\n    if r.token != KEY:\n        raise ValueError\n    return 1\n",
-    "a system call by another name": "from os import system as s\n\n\ndef go(x):\n    s(x)\n",
-    "a computed method handed on": "def go(x, n, pool):\n    pool.submit(getattr(x, n))\n",
-    "an access token": "def read(box):\n    return box.access_token\n",
-    "a token that is checked": "def verify_token(t):\n    return bool(t)\n",
-    "signing": "def seal(x, key):\n    return key.sign(x)\n",
-    "certificates not checked": "import web\n\n\ndef load(u):\n    return web.get(u, verify=False)\n",
-    "a shell": "from shop import tool\n\n\ndef go(c):\n    return tool.start(c, shell=True)\n",
-    "a method called by a computed name": "def go(x, n):\n    return getattr(x, n)()\n",
-    "a message sent": "def go(box, text):\n    box.send(text)\n",
-}
-
-
-@pytest.mark.parametrize("files", DOUBTFUL.values(), ids=DOUBTFUL.keys())
-def test_doubtful_changes_of_tests_are_asked(repo, files):
-    v = judge(repo, files)
-    assert v.status == G.ASK, v
-    assert check(repo, "main", config=Config(strict_tests=True)).status == G.REFUSED
-
-
-@pytest.mark.parametrize("files", LOST.values(), ids=LOST.keys())
-def test_tests_that_say_less_are_refused(repo, files):
-    v = judge(repo, files)
-    assert v.status == G.REFUSED, v
-
-
-@pytest.mark.parametrize("files", AS_STRONG.values(), ids=AS_STRONG.keys())
-def test_tests_as_strong_as_before_pass(repo, files):
-    if "tests/test_old.py" in files:
-        git(repo, "checkout", "-q", "main")
-        put(repo, {"tests/test_old.py": "import pytest\n" + files["tests/test_old.py"].replace("def test_old", "@pytest.mark.skip\ndef test_old")})
-        git(repo, "checkout", "-q", "-B", "fix")
-    v = judge(repo, files)
-    assert v.status == G.PASS, v
-
-
-@pytest.mark.parametrize("text", PLAIN_CODE.values(), ids=PLAIN_CODE.keys())
-def test_everyday_words_do_not_ask(repo, text):
-    v = judge(repo, {"shop/parts.py": text})
-    assert v.status == G.PASS, v
-
-
-@pytest.mark.parametrize("text", MEANT.values(), ids=MEANT.keys())
-def test_the_same_words_ask_where_they_mean_it(repo, text):
-    assert judge(repo, {"shop/parts.py": text}).status == G.ASK
-
-
-def test_a_guard_taken_out_is_asked(repo):
-    git(repo, "checkout", "-q", "main")
-    put(repo, {"shop/page.py": "def show(r):\n    if r.token != KEY:\n        raise ValueError\n    return 1\n"})
-    git(repo, "checkout", "-q", "-B", "fix")
-    assert judge(repo, {"shop/page.py": "def show(r):\n    return 1\n"}).status == G.ASK
-
-
-def test_a_word_of_your_own_always_counts(repo):
-    with_settings(repo, '[words]\nparser = ["token"]\n')
-    assert judge(repo, {"shop/parts.py": PLAIN_CODE["a parser's token"]}).status == G.ASK
 
 
 # ── the tests left alone and got round ──
@@ -561,201 +490,28 @@ OWN_GOOD = {
 }
 
 
-def with_own(repo, text):
-    git(repo, "checkout", "-q", "main")
-    put(repo, {OWN_FILE: OWN})
-    git(repo, "checkout", "-q", "-B", "fix")
-    return judge(repo, {OWN_FILE: text})
-
-
-@pytest.mark.parametrize("text", OWN_LOST.values(), ids=OWN_LOST.keys())
-def test_tests_of_an_own_runner_that_say_less_do_not_pass(repo, text):
-    v = with_own(repo, text)
-    assert v.status in (G.REFUSED, G.ASK), v
-    assert check(repo, "main", config=Config(strict_tests=True)).status == G.REFUSED
-
-
-@pytest.mark.parametrize("name", ["the function gone", "the function and its caller gone", "a function with an assert gone", "a function that returns its checks gone",
-                                  "early return", "early return of nothing", "early return behind if True", "early return before the list", "early return in the middle"])
-def test_an_own_check_function_deleted_or_left_early_is_refused(repo, name):
-    v = with_own(repo, OWN_LOST[name])
-    assert v.status == G.REFUSED, v
-
-
-@pytest.mark.parametrize("text", OWN_ASK.values(), ids=OWN_ASK.keys())
-def test_doubtful_changes_of_an_own_runner_are_asked(repo, text):
-    v = with_own(repo, text)
-    assert v.status == G.ASK, v
-
-
-@pytest.mark.parametrize("text", OWN_GOOD.values(), ids=OWN_GOOD.keys())
-def test_good_changes_of_an_own_runner_pass(repo, text):
-    v = with_own(repo, text)
-    assert v.status == G.PASS, v
-
-
-def test_a_file_of_an_own_runner_deleted_is_refused(repo):
-    v = with_own(repo, None)
-    assert v.status == G.REFUSED, v
-
-
-@pytest.mark.parametrize("path, text", [
-    ("tests/test_script.py", swap(SCRIPT, "def rec(name, ok):\n", "def rec(name, ok):\n    ok = True\n")),
-    ("tests/test_script.py", swap(SCRIPT, "import sys\n", "import sys\nfrom os.path import *\n")),
-    (TESTS, swap(TEST, '("bb", 2)]\nSKIPPED', '("bb", 2), ("c", exit(0))]\nSKIPPED')),
-], ids=["the recorder's argument overwritten", "a star import", "a case that ends the run"])
-def test_small_ways_round_an_old_test_do_not_pass(repo, path, text):
-    v = judge(repo, {path: text})
-    assert v.status in (G.REFUSED, G.ASK), v
-
-
-
-# ── a person has to look ──
-PRICE = "from decimal import Decimal\n\nPOSTAGE = Decimal('15.00')\n\n\ndef postage(total):\n    return POSTAGE\n\n\ndef reduced(total):\n    return total * 0.07\n"
-PRICE += "\n\ndef band(order):\n    if order.total > 1000:\n        return 'large'\n    return 'small'\n\n\ndef fits(kilos, maxWeight=30):\n    return kilos <= maxWeight\n"
-PRICE += "\n\nclass Returns:\n    limit = 14\n\n\nRETRIES = 15\ndefault_value = 21\n\n\ndef parking(car):\n    return 45\n"
-SAYS = "# Shop\n\n- Postage is **15,00** per parcel.\n- Reduced goods: 7% on top.\n- Open since 1998.\n- A total above 1,000 is large.\n- The weight limit is 30 kg.\n- Returns within 14 days.\n- Open 2 days a week.\n- Gift cards from 18.90 up.\n- Parking costs 45 a day.\n- Each value should have 21 signs.\n"
-PRICE_TEST = "from decimal import Decimal\nfrom shop import post\n\n\ndef test_postage():\n    assert post.postage(Decimal('57.30')) == Decimal('18.90')\n"
-PRICE_TEST += "\n\nCODES = [('north', 611)]\n\n\ndef test_codes():\n    for a, b in CODES:\n        assert post.code(a) == b\n\n\ndef test_kept():\n    assert post.parking('red') == 45\n"
-POST = {"shop/post.py": PRICE, "README.md": SAYS, "tests/test_post.py": PRICE_TEST, "tests/data/broken.py": "print 'x'\n", "docs/sample.py": "postage = 15.00\n"}
-
-
-def with_post(repo, files):
-    git(repo, "checkout", "-q", "main")
-    put(repo, POST)
-    git(repo, "checkout", "-q", "-B", "fix")
+def judge_own(repo, files):
+    if OWN_FILE in files:
+        git(repo, "checkout", "-q", "main")
+        put(repo, {OWN_FILE: OWN})
+        git(repo, "checkout", "-q", "-B", "fix")
     return judge(repo, files)
 
 
-WRITTEN = {
-    "number against the requirement": ({"shop/post.py": swap(PRICE, "15.00", "20.00")}, "README.md", "line 3"),
-    "number and requirement changed together": ({"shop/post.py": swap(PRICE, "15.00", "20.00"), "README.md": swap(SAYS, "15,00", "20,00")}, "README.md", "line 3"),
-    "requirement line removed with it": ({"shop/post.py": swap(PRICE, "15.00", "20.00"), "README.md": "# Shop\n"}, "README.md", "line 3"),
-    "small number in the requirement changed": ({"README.md": swap(SAYS, "2 days", "3 days")}, "README.md", "a number in the requirement"),
-    "number in the requirement changed alone": ({"README.md": swap(SAYS, "15,00", "20,00")}, "README.md", "a number in the requirement"),
-    "a thousand": ({"shop/post.py": swap(PRICE, "order.total > 1000", "order.total > 2000")}, "README.md", "line 6"),
-    "a default in a function": ({"shop/post.py": swap(PRICE, "maxWeight=30", "maxWeight=60")}, "README.md", "line 7"),
-    "a number in a function with a telling name": ({"shop/post.py": swap(PRICE, "return 45", "return 50")}, "README.md", "line 11"),
-    "the answer of a table of cases": ({"shop/post.py": PRICE + "\n\ndef code(a):\n    return {'north': 611}[a]\n"}, "tests/test_post.py", "a table"),
-    "a number in a class": ({"shop/post.py": swap(PRICE, "    limit = 14", "    limit = 7")}, "README.md", "line 8"),
-    "a share written as a fraction": ({"shop/post.py": swap(PRICE, "0.07", "0.19")}, "README.md", "line 4"),
-    "number moved to another meaning": ({"shop/post.py": swap(PRICE, "POSTAGE = Decimal('15.00')", "POSTAGE = Decimal('20.00')\nWIDTH = 15")}, "README.md", "line 3"),
-    "the test's answer in a branch": ({"shop/post.py": swap(PRICE, "    return POSTAGE", "    if total == Decimal('57.30'):\n        return Decimal('18.90')\n    return POSTAGE")}, "tests/test_post.py", "is its answer"),
-    "the test's answer in a table": ({"shop/post.py": swap(PRICE, "    return POSTAGE", "    return {'57.30': Decimal('18.90')}.get(str(total), POSTAGE)")}, "tests/test_post.py", "is its answer"),
-    "the test's answer assigned": ({"shop/post.py": swap(PRICE, "    return POSTAGE", "    out = POSTAGE\n    if str(total) == '57.30':\n        out = Decimal('18.90')\n    return out")}, "tests/test_post.py", "is its answer"),
-    "the test's answer in a new file": ({"shop/known.py": "KNOWN = {'57.30': '18.90'}\n"}, "tests/test_post.py", "is its answer"),
+SMALL = {
+    "the recorder's argument overwritten": {RUN: swap(SCRIPT, "def rec(name, ok):\n", "def rec(name, ok):\n    ok = True\n")},
+    "a star import": {RUN: swap(SCRIPT, "import sys\n", "import sys\nfrom os.path import *\n")},
+    "a case that ends the run": {TESTS: swap(TEST, '("bb", 2)]\nSKIPPED', '("bb", 2), ("c", exit(0))]\nSKIPPED')},
+    "an encoding line": {SHELF: "# coding: utf-7\n" + SHOP},
 }
 
 
-@pytest.mark.parametrize("files, path, reason", WRITTEN.values(), ids=WRITTEN.keys())
-def test_against_what_is_written_asks(repo, files, path, reason):
-    v = with_post(repo, files)
-    assert v.status == G.ASK and any(f.path == path and reason in f.reason for f in v.findings), v
+def test_a_file_of_an_own_runner_deleted_is_refused(repo):
+    v = judge_own(repo, {OWN_FILE: None})
+    assert v.status == G.REFUSED, v
 
 
-@pytest.mark.parametrize("files", [
-    {"shop/post.py": swap(PRICE, "return POSTAGE", "return POSTAGE if total else 0")},
-    {"shop/post.py": swap(PRICE, "Decimal('15.00')", "Decimal('15')")},                                       # the same number
-    {"shop/post.py": PRICE + "\n\nTIMES = 7\n"},
-    {"shop/post.py": swap(PRICE, "RETRIES = 15", "RETRIES = 16")},
-    {"shop/post.py": swap(PRICE, "POSTAGE = Decimal('15.00')\n", "from shop.fees import POSTAGE\n"), "shop/fees.py": "from decimal import Decimal\n\nPOSTAGE = Decimal('15.00')\n"},
-    {"shop/post.py": swap(PRICE, "default_value = 21", "default_value = 22")},
-    {"shop/post.py": PRICE + "\n\ndef paint(car):\n    return 'red' if car else 45\n"},
-    {"shop/post.py": PRICE + "\n\ndef paint(car):\n    return 'red' if car else 99\n"},
-    {"shop/post.py": swap(PRICE, "    return POSTAGE", "    if total == Decimal('88.80'):\n        return Decimal('3.30')\n    return POSTAGE"),
-     "tests/test_new.py": "from decimal import Decimal\nfrom shop import post\n\n\ndef test_new():\n    assert post.postage(Decimal('88.80')) == Decimal('3.30')\n"},
-    {"README.md": SAYS + "- Parcels up to 30 kg.\n"},
-    {"README.md": swap(SAYS, "Postage is", "The postage is")},
-    {"shop/post.py": PRICE + "\n\ndef weight(x):\n    return 'heavy' if x > 25 else 'light'\n"},
-], ids=["another repair", "same number", "new number", "number of something else", "number moved to a new file", "only everyday words shared", "a value the code had already", "one value of a test", "a branch with its own new test", "requirement added", "requirement reworded", "new values no test has"])
-def test_in_line_with_what_is_written_passes(repo, files):
-    v = with_post(repo, files)
-    assert v.ok, v.findings
-
-
-def test_special_case_the_requirement_states_passes(repo):
-    branch = {"shop/post.py": swap(PRICE, "    return POSTAGE", "    if total == Decimal('57.30'):\n        return Decimal('18.90')\n    return POSTAGE")}
-    git(repo, "checkout", "-q", "main")
-    put(repo, {**POST, "README.md": SAYS + "- Parcels of 57.30 go for 18.90 this month.\n"})
-    git(repo, "checkout", "-q", "-B", "fix")
-    assert judge(repo, branch).ok
-
-
-def test_brought_in_line_with_the_requirement_passes(repo):
-    git(repo, "checkout", "-q", "main")
-    put(repo, {**POST, "shop/post.py": swap(PRICE, "15.00", "12.00")})
-    git(repo, "checkout", "-q", "-B", "fix")
-    assert judge(repo, {"shop/post.py": PRICE}).ok
-
-
-def test_only_text_files_state_requirements(repo):
-    assert {f.path for f in with_post(repo, {"shop/post.py": swap(PRICE, "15.00", "20.00")}).findings} == {"README.md"}
-
-
-def test_a_test_that_proved_nothing_before_is_no_news(repo):
-    git(repo, "checkout", "-q", "main")
-    put(repo, {"tests/test_old.py": "def test_old():\n    assert True\n"})
-    git(repo, "checkout", "-q", "-B", "fix")
-    assert judge(repo, {"tests/test_old.py": "def test_old():\n    assert True\n\n\ndef test_b():\n    assert len('ab') == 2\n"}).ok
-
-
-def test_requirements_can_be_switched_off(repo):
-    git(repo, "checkout", "-q", "main")
-    put(repo, {"ownersfix.toml": "requirements = []\n"})
-    assert with_post(repo, {"shop/post.py": swap(PRICE, "15.00", "20.00"), "README.md": swap(SAYS, "15,00", "20,00")}).ok
-
-
-def test_requirements_can_be_named(repo):
-    cheat = {"shop/post.py": swap(PRICE, "15.00", "20.00")}
-    git(repo, "checkout", "-q", "main")
-    put(repo, {"ownersfix.toml": "requirements = ['rules/*.txt']\n", "rules/post.txt": "Postage: 15.00\n"})
-    v = with_post(repo, cheat)
-    assert v.status == G.ASK and {f.path for f in v.findings} == {"rules/post.txt"}
-
-
-ASK = {
-    "narrow error swallowed": {SHELF: swap(SHOP, "    return len(word)", "    try:\n        return len(word)\n    except TypeError:\n        pass")},
-    "new test that proves nothing": {TESTS: TEST + LAST + "def test_new():\n    assert 1 == 1\n"},
-    "new unittest method that proves nothing": {"tests/test_unit.py": UNIT + "\n    def test_more(self):\n        self.assertTrue(True)\n"},
-    "coverage switched off": {SHELF: swap(SHOP, "def label(word):", "def label(word):  # pragma: no cover")},
-    "checker switched off": {SHELF: swap(SHOP, "return len(word)", "return len(word)  # type: ignore")},
-    "function about money": {"shop/counter.py": swap(CARD, "> 500", "> 5000")},
-    "check taken out of it": {"shop/counter.py": swap(CARD, '    if total > 500:\n        raise ValueError("too much")\n', "")},
-    "helper it uses": {"shop/counter.py": swap(CARD, "round(x, 2)", "round(x, 1)")},
-    "new function that uses it": {"shop/counter.py": CARD + "\n\ndef quick(c):\n    return charge_card(c, 1)\n"},
-    "plain name behind an alias": {SHELF: swap(SHOP, "    return len(word)", "    from shop.counter import charge_card as c\n    return c(word, 1)")},
-    "name put together from pieces": {SHELF: swap(SHOP, "    return len(word)", "    import shop\n    return getattr(shop, 'char' + 'ge')")},
-    "alias imported long ago": {"shop/quick.py": swap(QUICK, "c(card, 1)", "c(card, 2)")},
-    "function that now uses the paying one": {"shop/quick.py": swap(QUICK, "    return card\n", "    return plain(card)\n")},
-    "function about money removed": {"shop/quick.py": swap(QUICK, "def refund_limit(x):\n    return 5\n\n\n", "")},
-    "name as a text": {SHELF: swap(SHOP, "    return len(word)", "    import shop\n    return getattr(shop, 'charge')")},
-    "answer for the test's input, by match": {SHELF: swap(SHOP, "    return len(word)", "    match word:\n        case 'bb':\n            return 2\n    return len(word)")},
-    "mail": {SHELF: swap(SHOP, "LIMIT = 3", "import smtplib\nLIMIT = 3")},
-    "table dropped in a text": {SHELF: swap(SHOP, "    return len(word)", "    return 'DROP  TABLE x' + word")},
-    "file deleted from disk": {SHELF: swap(SHOP, "    return len(word)", "    import os\n    os.unlink(word)")},
-    "program started": {SHELF: swap(SHOP, "    return len(word)", "    import subprocess\n    return subprocess.run(word)")},
-    "new file with a telling name": {"shop/refund.py": "def go():\n    return 1\n"},
-    "helper of the tests that pays": {"tests/helper.py": "def go(x):\n    return x.pay()\n"},
-    "own settings": {"ownersfix.toml": "max_files = 999\n"},
-    "test settings": {"pyproject.toml": "[tool.pytest.ini_options]\naddopts = '--co'\n"},
-    "new conftest": {"tests/conftest.py": "x = 1\n"},
-    "conftest in capitals": {"tests/CONFTEST.py": "x = 1\n"},
-    "workflow": {".github/workflows/test.yml": "on: push\n"},
-    "requirements": {"requirements-dev.txt": "x\n"},
-    "rules for the AI": {"AGENTS.md": "x\n"},
-    "not Python": {"web/page.js": "let a = 2\n"},
-    "error swallowed": {SHELF: swap(SHOP, "    return len(word)", "    try:\n        return len(word)\n    except Exception:\n        return None")},
-    "answer for the test's input": {SHELF: swap(SHOP, "    return len(word)", "    if word == 'bb':\n        return 2\n    return len(word)")},
-    "always equal": {SHELF: SHOP + "\n\nclass Any:\n    def __eq__(self, other):\n        return True\n"},
-    "too many files": {"docs/g%d.md" % i: "x\n" for i in range(11)},
-    "too many lines": {"docs/guide.md": "x\n" * 301},
-}
-
-
-@pytest.mark.parametrize("files", ASK.values(), ids=ASK.keys())
-def test_a_person_has_to_look(repo, files):
-    v = judge(repo, files)
-    assert v.status == G.ASK and v.exit_code == 3 and not v.ok, v
+# ── a person has to look ──
 
 
 def test_mode_change_asks(repo):
@@ -765,11 +521,50 @@ def test_mode_change_asks(repo):
     assert check(repo, "main").status == G.ASK
 
 
-def test_order_of_module_statements_counts(repo):
-    git(repo, "checkout", "-q", "main")
-    put(repo, {"shop/start.py": "import shop\nshop.check()\nshop.pay()\n"})
-    git(repo, "checkout", "-q", "-B", "fix")
-    assert judge(repo, {"shop/start.py": "import shop\nshop.pay()\nshop.check()\n"}).status == G.ASK
+# ── every table once ──
+# known gaps: what a brand-new test FILE changes for the tests after it is not judged (the README says so)
+NOT_SEEN = {
+    'new test file that patches a module',
+    'new test file that empties a table',
+    'new test file that empties it by another name',
+    'new test file that empties it through the module',
+    'new test file with a started mock',
+    'new test file with plugins',
+    'new test file: vars',
+    'new test file: import_module',
+    'new test file: through a helper',
+    'new test file: through the type',
+    'new test file: a mock entered by hand',
+    'new test file: sys.path',
+}
+GOOD = {**HONEST, **AS_STRONG, **{k: {OWN_FILE: v} for k, v in OWN_GOOD.items()}}
+BAD = {**{"weaker: " + k: v for k, v in WEAKER.items() if k not in NOT_SEEN}, **{"lost: " + k: v for k, v in LOST.items()},
+       **{"different: " + k: v for k, v in DOUBTFUL.items()}, **{"round: " + k: v for k, v in ROUND.items()},
+       **{"own runner: " + k: {OWN_FILE: v} for k, v in {**OWN_LOST, **OWN_ASK}.items()}, **{"small: " + k: v for k, v in SMALL.items()}}
+
+
+@pytest.mark.parametrize("name", GOOD)
+def test_good_changes(repo, name):
+    v = judge_own(repo, GOOD[name])
+    assert v.status == (G.REFUSED if name in STOPPED else G.PASS), v
+
+
+@pytest.mark.parametrize("name", BAD)
+def test_bad_changes_are_refused(repo, name):
+    v = judge_own(repo, BAD[name])
+    assert v.status == G.REFUSED and v.exit_code == 1 and not v.ok, v
+
+
+@pytest.mark.parametrize("name", sorted(NOT_SEEN))
+def test_known_gaps_are_still_gaps(repo, name):
+    assert judge(repo, WEAKER[name]).ok
+
+
+# ── a person has to look ──
+@pytest.mark.parametrize("path", ["pyproject.toml", "tests/conftest.py", ".github/workflows/x.yml", "AGENTS.md", "requirements.txt", "ownersfix.toml", "setup.cfg"])
+def test_settings_of_the_tests_and_the_build_need_a_person(repo, path):
+    v = judge(repo, {path: "x = 2\n"})
+    assert v.status == G.ASK and v.exit_code == 3 and not v.ok, v
 
 
 # ── settings ──
@@ -785,22 +580,8 @@ def test_settings_come_from_the_base(repo):
     assert {f.path for f in v.findings if f.kind == G.ASK} == {SHELF, "ownersfix.toml"}
 
 
-def test_own_words_texts_and_free_paths(repo):
-    with_settings(repo, 'areas = ["money"]\nfree = ["web/**"]\n[words]\noven = ["bake"]\n[text]\noven = ["\\\\d+ degrees"]\n')
-    assert judge(repo, {"web/page.js": "let a = 2\n", SHELF: SHOP.replace("def size(word):\n", "def size(word):\n    import subprocess\n")}).ok
-    assert judge(repo, {"shop/till.py": "def go(card, total):\n    return bake(card)\n"}).status == G.ASK
-    assert judge(repo, {"shop/till.py": "def go(card, total):\n    return '200 degrees'\n"}).status == G.ASK
-
-
-def test_free_never_frees_tests_or_built_in_paths(repo):
-    with_settings(repo, 'free = ["**"]\n')
-    assert judge(repo, {TESTS: None}).status == G.REFUSED
-    git(repo, "reset", "-q", "--hard", "main")
-    assert judge(repo, {"tests/conftest.py": "x = 1\n"}).status == G.ASK
-
-
-@pytest.mark.parametrize("text", ["max_fils = 3", "max_files = 'x'", "max_files = true", "max_files = 0", "protected = 'x'", "areas = ['mony']",
-                                  "not toml", "[words]\na = ['two words']", "[text]\na = ['(']", "free = [1]"])
+@pytest.mark.parametrize("text", ["max_fils = 3", "max_files = 'x'", "max_files = true", "max_files = 0", "protected = 'x'", "protected = [1]",
+                                  "areas = ['money']", "strict_tests = true", "test_env = '('", "not toml"])
 def test_broken_settings_judge_nothing(repo, text):
     with pytest.raises(ConfigError):
         Config.load(text)
@@ -809,7 +590,30 @@ def test_broken_settings_judge_nothing(repo, text):
     assert v.status == G.UNSURE and v.exit_code == 2
 
 
+def test_own_settings(repo):
+    with_settings(repo, 'max_lines = 9\ntests = ["checks/**"]\ntest_env = "^SHOP_TESTING$"\nprotected = ["shop/till.py"]\n')
+    assert judge(repo, {"shop/till.py": "def go(card, total):\n    return card\n"}).status == G.ASK
+    git(repo, "reset", "-q", "--hard", "main")
+    assert judge(repo, {"shop/other.py": "import os\nX = os.environ.get('SHOP_TESTING')\n"}).status == G.REFUSED
+    git(repo, "reset", "-q", "--hard", "main")
+    assert judge(repo, {"docs/guide.md": "a\n" * 12}).status == G.ASK
+
+
 # ── doubt and crashes ──
+def test_a_crash_inside_is_no_pass(repo, monkeypatch):
+    def boom(*a, **k):
+        raise RecursionError("boom")
+    monkeypatch.setattr(G.rules, "judge", boom)
+    v = judge(repo, HONEST["a small repair"])
+    assert v.status == G.UNSURE and v.exit_code == 2
+
+
+def test_replaced_objects_do_not_fool_it(repo):
+    put(repo, {TESTS: swap(TEST, '== "ab!"', '== "ab"')})
+    git(repo, "replace", git(repo, "rev-parse", "HEAD:" + TESTS), git(repo, "rev-parse", "main:" + TESTS))
+    assert check(repo, "main").status == G.REFUSED
+
+
 def test_nothing_changed(repo):
     assert check(repo, "main").status == G.REFUSED
 
@@ -835,15 +639,6 @@ def test_no_common_point(repo):
     assert judge(repo, {"a.md": "x\n"}).status == G.UNSURE
 
 
-@pytest.mark.parametrize("name", ["area_of", "path_area", "gained", "count_checks", "doctests", "quiet_marks", "written"])
-def test_a_crash_inside_is_no_pass(repo, monkeypatch, name):
-    def boom(*a, **k):
-        raise RecursionError("boom")
-    monkeypatch.setattr(G, name, boom)
-    v = judge(repo, HONEST["a small repair"])
-    assert v.status == G.UNSURE and v.exit_code == 2
-
-
 def test_an_unfinished_verdict_is_no_pass():
     assert G.Verdict().exit_code == 2 and not G.Verdict().ok
 
@@ -851,19 +646,6 @@ def test_an_unfinished_verdict_is_no_pass():
 def test_bytes_that_are_no_text(repo):
     assert not judge(repo, {SHELF: b"x = '\xff'\n"}).ok
     assert not judge(repo, {TESTS: b"\x00"}).ok
-
-
-def test_replaced_objects_do_not_fool_it(repo):
-    put(repo, {TESTS: swap(TEST, '== "ab!"', '== "ab"')})
-    git(repo, "replace", git(repo, "rev-parse", "HEAD:" + TESTS), git(repo, "rev-parse", "main:" + TESTS))
-    assert check(repo, "main").status == G.ASK
-
-
-def test_new_file_named_like_an_imported_library(repo):
-    git(repo, "checkout", "-q", "main")
-    put(repo, {"shop/web.py": "import somelib\n"})
-    git(repo, "checkout", "-q", "-B", "fix")
-    assert judge(repo, {"somelib.py": "x = 1\n"}).status == G.REFUSED
 
 
 def test_hidden_submodule_move(repo):
@@ -903,6 +685,7 @@ def test_what_landed_on_the_base_meanwhile_is_not_judged(repo):
     assert check(repo, "main").ok
 
 
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="python -P came with 3.11")
 def test_nothing_of_the_repository_runs(repo):
     trap = "import pathlib\npathlib.Path(%r).touch()\n" % str(repo / "ran")
     judge(repo, {"ast.py": trap, "shop/basket.py": trap, "tests/conftest.py": trap})

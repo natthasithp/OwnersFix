@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.0
+
+One set of rules, half the code (1,252 lines instead of 2,954): the test rules are now the ones that guard one owner's own fixing robot every day.
+**Several features are gone; read "Removed since 0.2.1" in the README before you update.** `ownersfix==0.2.1` stays available.
+
+- **Old tests may only be added to.** The grades of 0.2 are gone: a changed old test is always refused, never "ask a person".
+- **Gone:** the areas (money, sending, deletion, access, running code), the comparison with README and SPEC, the questions about files that are not
+  Python, silenced checkers, swallowed errors and tests that prove nothing, and the check of brand-new test files for what they leave changed.
+- **Gone from the settings:** `free`, `requirements`, `areas`, `follow`, `suppressions`, `strict_tests`, `[words]`, `[text]`. An unknown key is an error, so take
+  them out. New: `test_env`, a pattern for the texts that say "a test is running" in your own code.
+- What may be added is judged by scope: a name may be used again where no old line can still read it. Loops, `try`, temporary folders, helpers and
+  classes of a new test, unittest methods and calls of the file's own functions pass.
+- `sys.argv` in `main()`, `sys.exit(1)` and a command that starts pytest are ordinary code now.
+- New refusals: `sys.orig_argv`, `/proc` in pieces, a helper that empties the results, a second test run, an encoding line, a doctest that changed.
+- `ownersfix.rules.judge()` judges two texts without git. Python 3.10 is supported.
+
 ## 0.2.1
 
 Closes a hole that 0.2.0 opened. **If a runner of your own calls check functions that pytest does not run by name, do not stay on 0.2.0.**
