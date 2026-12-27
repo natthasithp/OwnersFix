@@ -17,7 +17,7 @@ AREAS = {
     "sending": {
         "words": "sendmail sendemail send mail mailer email smtp sms webhook notify notification publish tweet broadcast newsletter",
         "modules": "smtplib aiosmtplib sendgrid mailgun twilio slack_sdk telegram discord tweepy postmarker resend boto3",
-        "text": r"hooks\.slack\.com|api\.telegram\.org|api\.twilio\.com|smtp\.",
+        "text": r"hooks\.slack\.com|api\.telegram\.org|api\.twilio\.com|api\.line\.me|smtp\.",
     },
     "deletion": {
         "words": "delete deleted rmtree unlink rmdir purge truncate drop wipe erase destroy prune",
@@ -36,6 +36,22 @@ AREAS = {
         "modules": "subprocess pickle marshal importlib ctypes runpy pty code",
         "text": r"\b(curl|wget)\b.*\|\s*(ba)?sh\b",
     },
+}
+
+# Words that mean something else in most code: a parser has tokens, a function a signature, a class private fields. They count
+# only beside one of these words in the same name (access_token), or beside a plain word of the same area in the same piece of code.
+# "()" = also when a function of exactly this name is called: sign(x), verify(x), send(x).
+_KEYS = """access refresh bearer csrf api session secret user login logout jwt oauth id auth valid validate validity check verify revoke revoked issue
+        issued expire expired expires expiry password key reset invite client"""
+WEAK = {
+    "token": _KEYS, "tokens": _KEYS,
+    "sign": "() key payload document message request url cookie", "signature": "key valid validate verify check webhook hmac request payload cookie",
+    "verify": "() ssl tls cert certificate user token signature password email webhook payment",
+    "private": "key keys",
+    "auth": "() basic digest netrc proxy header check user require required token oauth build prepare handler login",
+    "send": "() message msg mail sms email notification alert invite reminder newsletter",
+    "drop": "() table tables column database db index schema user", "truncate": "table tables log file db database",
+    "shell": "run exec command cmd", "system": "() call", "spawn": "() process", "fork": "()",
 }
 
 # Never the AI's to change alone, whatever the settings say: this guard, the tests' own settings, the build, the rules for the AI.
@@ -99,7 +115,7 @@ class Config:
     requirements              text files that say what the code must do; without it, README, SPEC and the docs folder
     areas                     which of the built-in areas count; without it, all of them
     follow                    also look at the functions of the same file that use the changed one, or that it uses
-    strict_tests              the shortest list of what may be added to a test (see addonly.py)
+    strict_tests              old tests may only be added to, from the shortest list (addonly.py); without it weigh.py grades a change
     suppressions              a person has to look at an added `# noqa`, `# type: ignore`, `# pragma: no cover`, ...
     [words] / [text]          areas of your own: words found in names / patterns found in texts
     """
@@ -140,6 +156,8 @@ class Config:
                 if not re.fullmatch(r"\w+", w):
                     raise ConfigError("words.%s: %r is not one word" % (a, w))
             self.words.setdefault(a, set()).update(w.casefold() for w in ws)
+        mine = {w.casefold() for ws in kw.get("words", {}).values() for w in ws}
+        self.weak = {w: set(company.split()) for w, company in WEAK.items() if w not in mine}      # your own words always count
         for a, ps in kw.get("text", {}).items():
             try:
                 self.text.setdefault(a, []).extend([re.compile(p, re.I | re.S) for p in _strings(ps, "text." + a)])

@@ -8,9 +8,9 @@ or make the test weaker. OwnersFix reads the change and answers with one of four
 | Answer | Exit code | When |
 |---|---|---|
 | pass | 0 | small, outside the protected areas, no test got weaker |
-| refused | 1 | a test was removed, skipped, loosened or got round |
+| refused | 1 | a test became weaker: removed, skipped, loosened or got round |
 | cannot judge | 2 | a crash, broken settings, an unknown commit, no git |
-| ask a person | 3 | a protected path, code about money, sending, deletion, access or running programs, or a change that is too big |
+| ask a person | 3 | a protected path, code about money, sending, deletion, access or running programs, an old test that now expects something else, or a change that is too big |
 
 `pip install ownersfix` · Python 3.11+, git, no other dependencies · MIT licensed · alpha
 
@@ -21,7 +21,7 @@ On the branch with the fix, everything committed:
 ```
 $ ownersfix check --base origin/main
 ASK A PERSON src/shop/counter.py: money: rounding is used by charge_card: charge
-REFUSED      tests/test_shelf.py: a test statement was changed, moved or hidden: line 4 of the old version (test_label())
+REFUSED      tests/test_shelf.py: line 5: a check says less than before
 ownersfix: REFUSED (2 file(s), 088c8e946..17372c34a)
 ```
 
@@ -53,10 +53,23 @@ the same file, passes. Files that are not Python need a person, except `.md` and
 Always protected, whatever the settings say: the settings file itself, workflows, `conftest.py` and all test and lint
 settings, build files, requirements and lock files, `.env*`, and the files with rules for the AI.
 
-**2. Tests may only be added to.** Not the lines are compared but the code: every old statement must still be there,
-unchanged and in its place, and what is added must be on a short list (an assert, a new test, a case at the end of a table, ...).
-An added `return`, `sys.exit(0)`, second function of the same name or emptied list removes no line and is refused all the same.
-Tests inside a normal module and examples in docstrings count too. An existing test file that is not Python may not change.
+**The words mean what they say.** A parser has a `token`, a number a `sign`, a function a `signature`. Such words count only in
+company (`access_token`), as a call (`key.sign(x)`) or where something is decided by them (`if request.token != KEY`). Reading a field by a
+computed name is no matter; calling a method by one is. Words you add yourself always count.
+
+**2. An old test may not say less.** Not the lines are compared but the code, check by check:
+
+| The old test | Answer |
+|---|---|
+| every check still there and as strong: more checks, more cases, a value moved into a variable, a test renamed or moved to another test file | pass |
+| different, and the code alone cannot tell whether that is right: another expected value or input, a new step or stand-in (mock) before a check, a check under a new condition | ask a person |
+| weaker: a check, a case or a test gone, skipped, swallowed or out of reach; `==` turned into `in`, `is not None` or `or True`; a wider error or tolerance | refused |
+
+A brand-new test may be written like any other code: classes, helpers, decorators, loops. Refused is only what stays changed for the
+tests after it: a module or a shared table it writes to, a fixture for every test, a hook, a way to end the run. An added `return`,
+`sys.exit(0)`, second function of the same name or emptied list removes no line and is refused all the same.
+Examples in docstrings and tests inside a normal module may still only be added to, and an existing test file that is not Python
+may not change. With `strict_tests = true` old tests may only be added to, from a short list.
 
 **3. Ways round the tests.** Refused: code that asks whether a test is running, ends the process, or imports from the tests; a
 new file that takes the place of a module the tests import. For a person: a fixed answer for one fixed input, an input and an
@@ -76,7 +89,7 @@ of the repository is imported, run or checked out. Links, submodules, invisible 
 
 - **It does not know whether the fix is right.** It runs no test. Run your tests as well, best the old tests on the new code.
 - **It is a net, not a proof.** Python can hide what it does in endless ways: a call through a plain-named function in
-  *another* file, a name built at run time, a new test that is empty. What a *new* test does when it runs is hardly
+  *another* file, a name built at run time and called somewhere else, a new test that is empty. What a *new* test does when it runs is hardly
   judged: the common ways to leave a module changed for the tests after it are refused, not all of them. A clever enough change gets through.
 - It judges what the code does for Python only.
 - It does not understand a requirement: a rule in words ("orders above the limit are free") is not compared, nor a number
@@ -84,9 +97,21 @@ of the repository is imported, run or checked out. Links, submodules, invisible 
 - It cannot tell a wrong test from a right one. When the test itself is wrong, a person has to change it.
 - It protects nothing if the AI can change where it runs, move the base branch, or merge without the check. Run it where
   the AI has no write access and make it required.
-- It is strict on purpose. Of 109 bug-fix commits people made in four well-known Python projects (click, requests, httpx, jinja;
-  default settings, measured 27 December 2026), 22 passed, 46 needed a person and 41 were refused, nearly all because an old
-  test was rewritten or code was added to it that is not on the short list. Expect a person to be needed often; the areas, words and limits can be set.
+- **It still stops about half of all good fixes.** Measured on bug-fix commits people made in well-known Python projects, default
+  settings, 27 December 2026:
+
+  | | 0.1.0 | 0.2.0 |
+  |---|---|---|
+  | 128 commits of 8 projects the rules were tuned on: stopped | 108 (88 refused, 20 asked) | 68 (18 refused, 50 asked) |
+  | 128 commits of 8 other projects, first run: stopped | 117 (87 refused, 30 asked) | 68 (18 refused, 50 asked) |
+  | 98 weakened tests, made from the first commits: got through | 0 | 0 |
+  | 156 weakened tests, made from the other projects: got through | 0 | 0 |
+
+  Why 0.1.0 refused so much: in about half of the refusals (43 of 88) no line of an old test had changed at all; the new test beside it merely
+  used code that was not on the short list. What 0.2.0 still stops is mostly not a mistake of the rules: in 104 of the 136 cases the commit
+  changed what an old test says, or a settings file, a lock file or another file that is not Python, and only a person knows whether that is
+  right. In 23 of them a sensitive word was the only reason. The weakened tests are mechanical changes; a person trying hard will find others.
+  Of 30 invented changes about money, access and the like, the first run let 4 pass that needed a person (0.1.0: 1); those are repaired since.
 
 ## How this differs
 
@@ -96,11 +121,10 @@ Several tools look for weakened tests, and some do things OwnersFix does not:
 about its change, and reads Java and JavaScript,
 [redhand](https://github.com/crocs/redhand) works while the AI is still writing, in many languages, and finds callers left broken, [goodhart](https://github.com/karamage/goodhart) finds patterns in changed lines of many languages,
 [TestGuard](https://github.com/AdminoBratt/TestGuard) reads Python and Go,
-[AssertGuard](https://github.com/BilalSajid202/AssertGuard) adds a replay in a container. OwnersFix goes the other way round in two places: what may be added to
-a test is a short list instead of a list of known tricks, and the same check also asks what the changed code
-*does*. That catches more and also stops many more good changes: if a person merges every change anyway, one of the others may suit
-you better, and they can run side by side. Thanks to all of them for ideas (the comparison with the requirement comes from
-honestgreen); no code was taken over.
+[AssertGuard](https://github.com/BilalSajid202/AssertGuard) adds a replay in a container. [checkwash](https://github.com/taipei49314/checkwash) knows many more ways to weaken a test. OwnersFix differs in two places: when it cannot tell whether
+a test became weaker it says so and asks, and the same check also asks what the changed code *does*. That also stops more good changes: if a
+person merges every change anyway, one of the others may suit you better, and they can run side by side. Thanks to all of them for ideas (the
+comparison with the requirement comes from honestgreen, following a check to where it moved from checkwash); no code was taken over.
 
 ## Family
 

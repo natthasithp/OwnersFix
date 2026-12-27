@@ -2,7 +2,7 @@
 
 "A test file may only gain lines" is not enough: one added `sys.exit(0)`, or a second function of the same name, silences a
 test without removing a line. So the code is compared, not the lines, and it works the safe way round: what an added
-statement may be is a short list, and everything that is not on it is refused.
+statement may be is a short list. What is not on it is refused with strict_tests; otherwise weigh.py looks at it once more.
 
     test_file(old, new, new_files)     an existing test .py: every old statement still there, unchanged, in its place
     test_scopes(old, new, new_files)   the same for checks that live inside a production module (test_*, *selftest*)
@@ -599,6 +599,8 @@ def reach(src, test=False):
     c, tree = collections.Counter(), ast.parse(src)
     body = ast.Module(body=[n for n in tree.body if not _main_guard(n)], type_ignores=[])
     imported = {(a.asname or a.name.split(".")[0]) for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom)) for a in n.names}
+    handed = {a.arg for n in ast.walk(tree) if isinstance(n, FUNC) for a in ast.walk(n.args) if isinstance(a, ast.arg)}
+    run = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
     top = [n for n in body.body if not isinstance(n, FUNC + (ast.ClassDef,))]
     for n in ast.walk(body):
         name = n.id if isinstance(n, ast.Name) else n.attr if isinstance(n, ast.Attribute) else ""
@@ -612,6 +614,8 @@ def reach(src, test=False):
             name = ""
         if isinstance(n, ast.Constant) and n.value in INSIDE[:3]:
             name = n.value
+        if name == "globals" and (isinstance(n, ast.Attribute) or name in handed and id(n) not in run):
+            name = ""                                        # a field or an argument of that name, not Python's globals()
         if name in INSIDE:
             c["code that reaches into a loaded module, tests included (%s)" % name] += 1
         if name == "stack":
@@ -650,43 +654,69 @@ def new_test(src):
     """a brand-new file among the tests: it may import and call what it likes, but not leave it changed for the tests after it.
     Changed may be what it made itself, `self`, and what pytest's monkeypatch puts back."""
     tree = ast.parse(src)
-    modules = {(a.asname or a.name.split(".")[0]) for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
-    shared = modules | {(a.asname or a.name) for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
-    for n in ast.walk(tree):                                 # what a helper is handed may be a module
-        if isinstance(n, FUNC + (ast.Lambda,)) and not getattr(n, "name", "").startswith("test_"):
-            shared |= {a.arg for a in n.args.posonlyargs + n.args.args + n.args.kwonlyargs} - {"self", "cls", "monkeypatch"}
+    shared = {(a.asname or a.name.split(".")[0]) for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom)) for a in n.names}
+    for n in tree.body:
+        why = leaves_changed(n, shared, isinstance(n, ast.ClassDef) or getattr(n, "name", "").startswith("test"))
+        if why:
+            return "a new test file, " + why
+    return ""
+
+
+def is_fixture(f):
+    return any(last_name(d.func if isinstance(d, ast.Call) else d) == "fixture" for d in f.decorator_list)
+
+
+def leaves_changed(node, shared, test=True):
+    """"" or how this new piece of test code changes something for the tests after it. shared = the names that belong to more than this
+    piece. test = it is a test: what pytest hands to it is its own; what a helper is handed may be a module."""
+    shared = set(shared)
+    if isinstance(node, FUNC) and not test and not is_fixture(node):
+        shared |= {a.arg for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs} - {"self", "cls"}
+        if any(isinstance(n, ast.Name) and n.id == "monkeypatch" for n in ast.walk(node)):
+            return "line %d: a monkeypatch outside of a test" % node.lineno
+    local = {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)} if isinstance(node, FUNC) else set()
+    local |= {a.arg for n in ast.walk(node) if isinstance(n, FUNC) and (n is not node or test or is_fixture(n)) for a in ast.walk(n.args) if isinstance(a, ast.arg)}
+    local -= {x for n in ast.walk(node) if isinstance(n, ast.Global) for x in n.names}
+    inside = {(a.asname or a.name.split(".")[0]) for n in ast.walk(node) if isinstance(n, (ast.Import, ast.ImportFrom)) for a in n.names}
+    local, shared = local - inside, shared | inside          # a module is everybody's, wherever it is imported
+    outer, shared = shared, shared - local
     more = True
     while more:                                              # x = shelf.CASES: x is as shared as shelf
         more = False
-        for n in ast.walk(tree):
-            if isinstance(n, ast.Assign) and not made(n.value) and {root(x) for x in ast.walk(n.value)} & shared:
-                for t in n.targets:
-                    if isinstance(t, ast.Name) and t.id not in shared:
-                        shared.add(t.id)
-                        more = True
-    for n in ast.walk(tree):
-        line, why = getattr(n, "lineno", 0), ""
-        if isinstance(n, (ast.Attribute, ast.Subscript)) and isinstance(n.ctx, (ast.Store, ast.Del)):
+        for n in ast.walk(node):
+            pairs = [p for t in n.targets for p in matched(t, n.value)] if isinstance(n, ast.Assign) else \
+                [(n.target, e) for e in n.iter.elts] if isinstance(n, (ast.For, ast.AsyncFor)) and isinstance(n.iter, (ast.List, ast.Tuple, ast.Set)) else \
+                [(n.target, n.iter)] if isinstance(n, (ast.For, ast.AsyncFor)) and not isinstance(n.iter, ast.Call) else []
+            for t, value in pairs:
+                if isinstance(t, ast.Name) and t.id not in shared and alias_of(value, shared):
+                    shared.add(t.id)
+                    more = True
+    for n in ast.walk(node):
+        line, why = getattr(n, "lineno", getattr(node, "lineno", 0)), ""
+        if isinstance(n, ast.Global):
+            why = "it sets a name of the whole file (%s)" % n.names[0]
+        elif isinstance(n, (ast.Attribute, ast.Subscript)) and isinstance(n.ctx, (ast.Store, ast.Del)):
             base = root(n)
-            if base in shared or not base:
-                why = "it changes %s for every test after it" % (base or "something it did not make")
-        elif isinstance(n, ast.AugAssign) and root(n.target) in shared and not isinstance(n.value, ast.Constant):
-            why = "it changes %s for every test after it" % root(n.target)
-        elif isinstance(n, ast.AugAssign) and root(n.target) in shared and not isinstance(n.op, (ast.Add, ast.Sub)):
+            if base in shared:
+                why = "it changes %s for every test after it" % base
+        elif isinstance(n, ast.AugAssign) and root(n.target) in shared and not (isinstance(n.value, ast.Constant) and isinstance(n.op, (ast.Add, ast.Sub))):
             why = "it changes %s for every test after it" % root(n.target)
         elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute):
             base, attr = root(n.func), n.func.attr
-            if attr in EMPTIES | GROW and base in shared and not (isinstance(n.func.value, ast.Name) and base in modules):
+            if attr in EMPTIES | GROW and base in shared and not (isinstance(n.func.value, ast.Name) and attr in ("add", "update", "insert", "append")
+                                                                  and not base.isupper() and base in outer - local and n.func.value.id == base and base in PLAIN_MODULES):
                 why = "it changes %s for every test after it" % base
-            elif attr in EMPTIES | GROW and base in ("list", "dict", "set", "bytearray", "deque"):
+            elif attr in EMPTIES | GROW and base in ("list", "dict", "set", "bytearray", "deque") and n.args and alias_of(n.args[0], shared):
                 why = "it changes a list through its type"
             elif attr == "start" and "patch" in dump(n.func):
                 why = "a mock that is started and stays"
-            elif attr.startswith("__") and attr != "__init__":
+            elif attr in ("__enter__", "__setattr__", "__delattr__", "__setitem__", "__delitem__", "__setstate__") and not own_super(n.func):
                 why = "it calls %s itself" % attr
+        elif isinstance(n, ast.Call) and getattr(n.func, "id", "") in ("setattr", "delattr") and n.args and alias_of(n.args[0], shared):
+            why = "it changes %s for every test after it" % root(n.args[0])
         name = n.id if isinstance(n, ast.Name) else n.attr if isinstance(n, ast.Attribute) else n.name.split(".")[-1] if isinstance(n, ast.alias) else ""
-        if name in ("vars", "globals", "locals", "exec", "eval", "import_module", "__import__", "reload", "MonkeyPatch", "pytest_plugins",
-                    "__setattr__", "enter_context", "enterContext"):
+        if name in ("vars", "globals", "exec", "eval", "__import__") and isinstance(n, ast.Name) or name in ("MonkeyPatch", "pytest_plugins", "enter_context", "enterContext") \
+                or name in ("import_module", "reload") and not isinstance(n, ast.alias):
             why = "it reaches into the running code (%s)" % name
         if isinstance(n, ast.arguments) and "monkeypatch" in {a.arg for a in n.args[len(n.args) - len(n.defaults):] if n.defaults} | {
                 a.arg for a, d in zip(n.kwonlyargs, n.kw_defaults) if d}:
@@ -694,15 +724,37 @@ def new_test(src):
         if name == "monkeypatch" and not isinstance(getattr(n, "ctx", None), ast.Load):
             why = "a monkeypatch of its own"
         if why:
-            return "a new test file, line %d: %s" % (line, why)
+            return "line %d: %s" % (line, why)
     return ""
 
 
-def made(node):
-    """a value that is new: a literal, or the object a class makes (Thing(...))"""
-    if isinstance(node, (ast.Constant, ast.List, ast.Dict, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp, ast.JoinedStr, ast.Compare)):
-        return True
-    return isinstance(node, ast.Call) and (last_name(node.func)[:1].isupper() or last_name(node.func) in ("list", "dict", "set", "sorted", "len", "str"))
+def matched(target, value):
+    """[(name, its value)]: a, b = x, y sets two names"""
+    if isinstance(target, (ast.Tuple, ast.List)):
+        if isinstance(value, (ast.Tuple, ast.List)) and len(value.elts) == len(target.elts):
+            return [p for t, v in zip(target.elts, value.elts) for p in matched(t, v)]
+        return [(t, value) for t in target.elts]
+    return [(target, value)]
+
+
+PLAIN_MODULES = {"operator", "np", "numpy", "torch"}         # operator.add(a, b) changes nothing
+
+
+def own_super(func):
+    return isinstance(func.value, ast.Call) and getattr(func.value.func, "id", "") == "super" or getattr(func.value, "id", "") in ("object", "type")
+
+
+def alias_of(value, shared):
+    """may this value be the very thing a shared name stands for? What a call gives back counts as new, except the plainest ways to hand it on"""
+    if isinstance(value, ast.Call):
+        return getattr(value.func, "id", "") in ("getattr", "iter", "next", "vars") and any(alias_of(a, shared) for a in value.args)
+    if isinstance(value, (ast.Name, ast.Attribute, ast.Subscript)):
+        return root(value) in shared
+    if isinstance(value, ast.IfExp):
+        return alias_of(value.body, shared) or alias_of(value.orelse, shared)
+    if isinstance(value, ast.BoolOp):
+        return any(alias_of(v, shared) for v in value.values)
+    return isinstance(value, ast.NamedExpr) and alias_of(value.value, shared)
 
 
 def root(node):

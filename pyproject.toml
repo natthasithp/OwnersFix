@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ownersfix"
-version = "0.1.0"
+version = "0.2.0"
 description = "Checks a fix an AI made by itself before it may go in: protected areas need a person, tests may only be added to, any doubt is a refusal."
 readme = "README.md"
 requires-python = ">=3.11"

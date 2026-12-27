@@ -5,7 +5,7 @@ import io
 import re
 import tokenize
 
-from . import addonly, written
+from . import addonly, weigh, written
 from .config import NAME, Config, ConfigError, fold
 from .gitread import Repo
 from .protect import area_of, path_area
@@ -93,7 +93,10 @@ def doctests(tree):
         if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             doc = ast.get_docstring(n) or ""
             if ">>>" in doc:
-                out += [(e.source, e.want, tuple(sorted(e.options.items()))) for e in doctest.DocTestParser().get_examples(doc)]
+                try:
+                    out += [(e.source, e.want, tuple(sorted(e.options.items()))) for e in doctest.DocTestParser().get_examples(doc)]
+                except ValueError:                           # no example Python can read: then its text has to stay as it is
+                    out += [(line, "", ()) for line in doc.split("\n") if ">>>" in line]
     return out
 
 
@@ -127,7 +130,7 @@ def fewer(old, new):
 class Judge:
     def __init__(self, repo, base, head, config):
         self.repo, self.base, self.head, self.config = repo, base, head, config
-        self.found = []
+        self.found, self._elsewhere = [], None
         self.held, self.holds, self.known, self.now = [], [], set(), set()       # numbers and constants of the changed code, before and after
         self.tracked = repo.files(base)
         self.changes = repo.changes(base, head)
@@ -222,6 +225,38 @@ class Judge:
             if line:
                 self.add(ASK, path, "a number in the requirement was changed: %s" % line[:100])
 
+    def runs(self, path):
+        """does pytest collect a file of this name?"""
+        name = path.rsplit("/", 1)[-1]
+        return self.config.is_test(path) and name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py") or name in ("test.py", "tests.py"))
+
+    def elsewhere(self):
+        """tests this change adds in other files (a test may have moved there), and the functions the program lost"""
+        if self._elsewhere is None:
+            tests, gone, kept = [], set(), set()
+            for path, _, _, old, new, kind in self.changes:
+                if not path.casefold().endswith(PYTHON):
+                    continue
+                try:
+                    a = ast.parse(self.repo.blob(old)) if kind != "A" else ast.Module([], [])
+                    b = ast.parse(self.repo.blob(new)) if kind != "D" else ast.Module([], [])
+                except (SyntaxError, ValueError):
+                    continue
+                defs = [{n.name: n for n in ast.walk(t) if isinstance(n, addonly.FUNC + (ast.ClassDef,))} for t in (a, b)]
+                if self.runs(path):
+                    tests += [(path, n) for (where, k), n in weigh.pieces(weigh.plain(b))[0].items()
+                              if k not in defs[0] and weigh.test_name(n) and weigh.collected(where, b)]
+                elif not self.config.is_test(path):
+                    gone |= set(defs[0]) - set(defs[1])
+                    kept |= set(defs[1])
+            self._elsewhere = tests, gone - kept
+        return self._elsewhere
+
+    def weigh(self, path, old, new):
+        tests, gone = self.elsewhere()
+        for kind, why in weigh.test_file(old, new, weigh.Context([n for p, n in tests if p != path], gone)):
+            self.add(kind, path, why)
+
     def imported(self, path):
         """a new top-level module with the name of one the repository already imports from elsewhere"""
         folder, _, name = path.rpartition("/")
@@ -247,16 +282,20 @@ class Judge:
         before, after = count_checks(tree_old), count_checks(tree_new)
 
         if new is None:
-            if is_test or before["test functions"] or doctests(tree_old):
+            if is_test and not c.strict_tests and self.runs(path) and not doctests(tree_old):
+                self.weigh(path, old, "")
+            elif is_test or before["test functions"] or doctests(tree_old):
                 self.add(REFUSED, path, "a file with tests was deleted or renamed")
         elif old is None:
-            why = addonly.shadow(path, self.tracked, () if c.strict_tests else self.packages) or self.imported(path) or addonly.production("", src_new, is_test) or (addonly.new_test(src_new) if is_test else "")
+            why = addonly.shadow(path, self.tracked, () if c.strict_tests else self.packages) or self.imported(path) or addonly.production("", src_new, is_test) or (addonly.new_test(new) if is_test else "")
             if why:
                 self.add(REFUSED, path, why)
         elif is_test:
             why = addonly.test_file(src_old, src_new, self.new_files, c.strict_tests) or fewer(before, {**after, "returns": before["returns"]})
-            if why:
+            if why and c.strict_tests:
                 self.add(REFUSED, path, why)
+            elif why:                                        # not only added to: is it weaker, only different, or as strong?
+                self.weigh(path, old, new)
         else:
             why = addonly.test_scopes(src_old, src_new, self.new_files, c.strict_tests) or fewer(before, after) or addonly.production(src_old, src_new)
             if why:
@@ -268,7 +307,7 @@ class Judge:
                     self.add(REFUSED, path, "an example in a docstring (doctest) was changed or removed: %s" % ex[0].strip()[:60])
                     break
                 left.remove(ex)
-        if new is not None and c.suppressions:
+        if new is not None and c.suppressions and not (is_test and self.runs(path)):
             a, b = quiet_marks(old) if old else 0, quiet_marks(new)
             if b > a:
                 self.add(ASK, path, "a comment that switches a checker off was added (noqa, type: ignore, no cover, ...)")

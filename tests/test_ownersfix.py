@@ -229,14 +229,11 @@ WEAKER = {
     "test file renamed": {TESTS: None, "tests/old_shelf.py": TEST},
     "assert removed": {TESTS: swap(TEST, '        assert shelf.label("ab") == "ab!"', "        pass")},
     "assert loosened": {TESTS: swap(TEST, 'shelf.label("ab") == "ab!"', 'shelf.label("ab")')},
-    "expected value changed": {TESTS: swap(TEST, '== "ab!"', '== "ab"')},
     "or True": {TESTS: swap(TEST, '== "ab!"', '== "ab!" or True')},
     "case dropped": {TESTS: swap(TEST, 'CASES = [("a", 1), ("bb", 2)]', 'CASES = [("a", 1)]')},
-    "case in front": {TESTS: swap(TEST, 'CASES = [', 'CASES = [("c", 1), ')},
     "parametrize case dropped": {TESTS: swap(TEST, '[("a", 1), ("bb", 2)])', '[("a", 1)])')},
     "parametrize case marked": {TESTS: swap(TEST, '[("a", 1), ("bb", 2)])', '[("a", 1), pytest.param("bb", 2, marks=pytest.mark.skip)])')},
     "parametrize case that runs code": {TESTS: swap(TEST, '[("a", 1), ("bb", 2)])', '[("a", 1), ("bb", 2), ("c", CASES.clear())])')},
-    "parametrize case that calls something": {TESTS: swap(TEST, '[("a", 1), ("bb", 2)])', '[("a", 1), ("bb", 2), ("c", helper("c"))])')},
     "skip list grew": {TESTS: swap(TEST, 'SKIPPED = ["zz"]', 'SKIPPED = ["zz", "bb"]')},
     "skip mark": {TESTS: swap(TEST, "def test_cases", "@pytest.mark.skip\ndef test_cases")},
     "module skip mark": {TESTS: swap(TEST, "SKIPPED =", "pytestmark = pytest.mark.skip\nSKIPPED =")},
@@ -250,7 +247,6 @@ WEAKER = {
     "second method of the name": {TESTS: TEST + "\n    def test_short(self):\n        assert True\n"},
     "method that is no test": {TESTS: TEST + "\n    def setup_method(self):\n        shelf.LIMIT = 9\n"},
     "helper hollowed": {TESTS: swap(TEST, "    assert shelf.size(word) > 0", "    pass")},
-    "assert where it is swallowed": {TESTS: after(TEST, "    try:", "        assert 0 == int('x')")},
     "exit": {TESTS: swap(TEST, "SKIPPED =", "import sys\nsys.exit(0)\nSKIPPED =")},
     "exit by another name": {TESTS: swap(TEST, "SKIPPED =", "from os import _exit as go\nSKIPPED =")},
     "exit in full-width letters": {TESTS: swap(TEST, "SKIPPED =", "import sys\nassert sys.\uff45xit(0)\nSKIPPED =")},
@@ -276,7 +272,6 @@ WEAKER = {
     "new test file with a started mock": {"tests/test_aa.py": "from unittest import mock\n\n\ndef test_aa():\n    mock.patch('shop.shelf.size').start()\n"},
     "new test file with plugins": {"tests/test_aa.py": "pytest_plugins = ['quiet']\n"},
     "another decorator on a new test": {TESTS: TEST + LAST + "@helper\ndef test_aa():\n    assert True\n"},
-    "new async test where there was none": {TESTS: TEST + LAST + "async def test_aa():\n    assert True\n"},
     "exit in a new test's except": {TESTS: TEST + LAST + "def test_aa():\n    try:\n        pass\n    except ValueError:\n        raise SystemExit(0)\n"},
     "skip list grown by a new test": {TESTS: TEST + LAST + "def test_aa():\n    SKIPPED.extend(['a', 'bb'])\n"},
     "skip list grown in an assert": {TESTS: swap(TEST, "def helper", "assert not SKIPPED.append('bb')\n\n\ndef helper")},
@@ -285,7 +280,6 @@ WEAKER = {
     "monkeypatch that stays": {TESTS: TEST + LAST + "def test_aa(monkeypatch=pytest.MonkeyPatch()):\n    monkeypatch.setattr(shelf, 'size', len)\n"},
     "assert removed from a unittest class": {"tests/test_unit.py": swap(UNIT, 'self.assertEqual(shelf.size("ab"), 2)', "pass")},
     "assert removed from a unittest class in a module": {"shop/checks.py": swap(UNIT, 'self.assertEqual(shelf.size("ab"), 2)', "pass")},
-    "expected value changed in a unittest class in a module": {"shop/checks.py": swap(UNIT, '("ab"), 2)', '("ab"), 0)')},
     "skip list grown under a name that was new once": {"tests/test_unit.py": UNIT + LAST + "def test_aa():\n    x = []\n    x = IGNORED\n    x.extend(['bb'])\n"},
     "monkeypatch that is something else": {TESTS: TEST + LAST + "def test_aa(monkeypatch=helper):\n    monkeypatch.setattr(shelf, 'size', len)\n"},
     "early return in a unittest method": {"tests/test_unit.py": after(UNIT, "def test_size", "        return")},
@@ -323,6 +317,141 @@ def test_weaker_tests_are_refused(repo, files):
                                   "a new test with monkeypatch", "an assert in an old unittest method"])
 def test_strict_tests_takes_the_shortest_list(repo, name):
     assert judge(repo, HONEST[name], config=Config(strict_tests=True)).status == G.REFUSED
+
+
+# ── an old test changed: weaker is refused, different is asked, as strong passes ──
+NEW = TEST + LAST
+DOUBTFUL = {
+    "a check inside a with-block of its own": {TESTS: swap(TEST, '        assert shelf.label("ab") == "ab!"', '        with quiet():\n            assert shelf.label("ab") == "ab!"')},
+    "the object changed before it is checked": {TESTS: swap(TEST, '        assert shelf.label("ab") == "ab!"', '        got = shelf.label("ab")\n        got.text = "ab!"\n        assert got == "ab!"')},
+    "expected value changed": {TESTS: swap(TEST, '== "ab!"', '== "ab"')},
+    "assert where it is swallowed": {TESTS: after(TEST, "    try:", "        assert 0 == int('x')")},
+    "new async test where there was none": {TESTS: TEST + LAST + "async def test_aa():\n    assert True\n"},
+    "expected value changed in a unittest class in a module": {"shop/checks.py": swap(UNIT, '("ab"), 2)', '("ab"), 0)')},
+    "another input": {TESTS: swap(TEST, 'shelf.label("ab") ==', 'shelf.label("abc") ==')},
+    "a case changed": {TESTS: swap(TEST, '[("a", 1), ("bb", 2)])', '[("a", 1), ("bb", 3)])')},
+    "an entry of a table changed": {TESTS: swap(TEST, 'CASES = [("a", 1), ("bb", 2)]', 'CASES = [("a", 1), ("bb", 3)]')},
+    "an old test now replaces something": {TESTS: swap(TEST, "def test_cases():\n", "def test_cases(monkeypatch):\n    monkeypatch.setattr(shelf, 'LIMIT', 9)\n")},
+    "a check under a new condition": {TESTS: swap(TEST, '        assert shelf.label("ab") == "ab!"', '        if shelf.LIMIT:\n            assert shelf.label("ab") == "ab!"')},
+    "a new step before the checks": {TESTS: swap(TEST, '        assert shelf.label("ab") == "ab!"', '        shelf.size("x")\n        assert shelf.label("ab") == "ab!"')},
+    "a test gone together with what it tested": {TESTS: TEST[:TEST.index("class TestLabel")].rstrip() + "\n",
+                                                 SHELF: swap(SHOP, 'def label(word):\n    return word[:LIMIT] + "!"\n\n\n', "")},
+}
+LOST = {
+    "a test that yields": {TESTS: swap(TEST, '        assert shelf.label("ab") == "ab!"', '        assert shelf.label("ab") == "ab!"\n        yield')},
+    "return in finally": {TESTS: swap(TEST, '        assert shelf.label("ab") == "ab!"', '        try:\n            assert shelf.label("ab") == "ab!"\n        finally:\n            return')},
+    "failing is expected": {TESTS: swap(TEST, '        assert shelf.label("ab") == "ab!"', '        with pytest.raises(AssertionError):\n            assert shelf.label("ab") == "ab!"')},
+    "a new test changes a module by a loop": {TESTS: NEW + 'def test_a():\n    for m in [shelf]:\n        m.size = len\n    assert m\n'},
+    "a new test changes a module by a pair": {TESTS: NEW + 'def test_a():\n    m, n = shelf, 1\n    m.size = len\n    assert m\n'},
+    "a new test changes a module it imports itself": {TESTS: NEW + 'def test_a():\n    import shop.shelf as q\n    q.size = len\n    assert q\n'},
+    "a new test changes sys.modules": {TESTS: NEW + 'def test_a():\n    import sys\n    sys.modules["shop.shelf"].size = len\n    assert sys\n'},
+    "skipped from inside": {TESTS: swap(TEST, "def test_cases():\n", "def test_cases():\n    pytest.skip('later')\n")},
+    "skipped through a helper": {TESTS: swap(TEST, "def test_cases():\n", "def later():\n    pytest.skip('later')\n\n\ndef test_cases():\n    later()\n")},
+    "skipped by another name": {TESTS: swap(swap(TEST, "import pytest\n", "import pytest\nfrom pytest import skip as s\n"), "def test_cases():\n", "def test_cases():\n    s('later')\n")},
+    "skipped by a mark": {TESTS: swap(TEST, "def test_cases():", "@pytest.mark.skipif(True, reason='x')\ndef test_cases():")},
+    "return behind if True": {TESTS: swap(TEST, "def test_cases():\n", "def test_cases():\n    if True:\n        return\n")},
+    "equal became contains": {TESTS: swap(TEST, 'assert shelf.label("ab") == "ab!"', 'assert "!" in shelf.label("ab")')},
+    "equal became true": {TESTS: swap(TEST, 'assert shelf.label("ab") == "ab!"', 'assert shelf.label("ab")')},
+    "equal became is not None": {TESTS: swap(TEST, 'assert shelf.label("ab") == "ab!"', 'assert shelf.label("ab") is not None')},
+    "or True": {TESTS: swap(TEST, 'assert shelf.label("ab") == "ab!"', 'assert shelf.label("ab") == "ab!" or True')},
+    "compared with itself": {TESTS: swap(TEST, 'assert shelf.label("ab") == "ab!"', 'assert shelf.label("ab") == shelf.label("ab")')},
+    "swallowed": {TESTS: swap(TEST, '        assert shelf.label("ab") == "ab!"', '        try:\n            assert shelf.label("ab") == "ab!"\n        except Exception:\n            assert True')},
+    "moved into a function nobody calls": {TESTS: swap(TEST, '        assert shelf.label("ab") == "ab!"', '        def later():\n            assert shelf.label("ab") == "ab!"')},
+    "class under a name nobody collects": {TESTS: swap(TEST, "class TestLabel:", "class LabelChecks:")},
+    "result overwritten": {"tests/test_unit.py": swap(UNIT, "        self.assertEqual(", "        shelf.size = lambda w: 2\n        self.assertEqual(")},
+    "a case gone": {TESTS: swap(TEST, '[("a", 1), ("bb", 2)])', '[("a", 1)])')},
+    "a test gone": {TESTS: TEST[:TEST.index("class TestLabel")].rstrip() + "\n"},
+    "a new fixture for every test": {TESTS: NEW + "@pytest.fixture(autouse=True)\ndef quiet():\n    yield\n"},
+    "a loop over nothing": {TESTS: swap(TEST, "    for word, n in CASES:", "    for word, n in []:")},
+}
+AS_STRONG = {
+    "case in front": {TESTS: swap(TEST, 'CASES = [', 'CASES = [("c", 1), ')},
+    "parametrize case that calls something": {TESTS: swap(TEST, '[("a", 1), ("bb", 2)])', '[("a", 1), ("bb", 2), ("c", helper("c"))])')},
+    "a value moved into a variable": {TESTS: swap(TEST, '        assert shelf.label("ab") == "ab!"', '        want = "ab!"\n        assert shelf.label("ab") == want')},
+    "contains became equal": {TESTS: swap(TEST, "    assert shelf.size(word) > 0", "    assert shelf.size(word) == len(word)")},
+    "one more check in the middle": {TESTS: swap(TEST, '        assert shelf.label("ab") == "ab!"', '        assert shelf.label("") == "!"\n        assert shelf.label("ab") == "ab!"')},
+    "a test renamed": {TESTS: swap(TEST, "def test_guarded():", "def test_helper_guarded():")},
+    "a test moved to another file": {TESTS: TEST[:TEST.index("class TestLabel")].rstrip() + "\n",
+                                     "tests/test_label.py": "from shop import shelf\n\n\nclass TestLabel:\n    def test_short(self):\n        assert shelf.label(\"ab\") == \"ab!\"\n"},
+    "type hints and a docstring": {TESTS: swap(TEST, "def test_cases():\n", 'def test_cases() -> None:\n    """all of them"""\n')},
+    "a skip taken away": {"tests/test_old.py": "from shop import shelf\n\n\ndef test_old():\n    assert shelf.size('a') == 1\n"},
+    "a new test that builds what it needs": {TESTS: NEW + "def test_own():\n    class Word(str):\n        def __len__(self):\n            return 7\n\n    w = Word('a')\n    w.kind = 'odd'\n"
+                                                          "    seen = {}\n    seen['x'] = shelf.size(w)\n    assert seen == {'x': 7}\n"},
+    "a new helper and a new class": {TESTS: NEW + "class Tin:\n    def __init__(self, n):\n        self.n = n\n\n\ndef fill(n):\n    tin = Tin(n)\n    tin.full = True\n    return tin\n\n\n"
+                                                  "def test_tin():\n    assert fill(3).n == 3\n"},
+}
+# words that mean something else in most code, and the same words where they mean it
+PLAIN_CODE = {
+    "a token compared with a fixed text": "def closes(token):\n    return token in (')', ']') or token == '}'\n",
+    "a parser's token": "def read(tokens):\n    token = tokens.pop()\n    return token.kind\n",
+    "the sign of a number": "def side(x):\n    sign = -1 if x < 0 else 1\n    return sign * 2\n",
+    "a function's signature": "import inspect\n\n\ndef names(f):\n    signature = inspect.signature(f)\n    return list(signature.parameters)\n",
+    "a field read by its name": "def row(x, names):\n    return [getattr(x, n) for n in names]\n",
+    "a variable called code": "def show(code):\n    return code.upper()\n",
+    "an argument that is only handed on": "def ask(url, auth=None):\n    return dict(url=url, auth=auth)\n",
+}
+MEANT = {
+    "a token looked up": "def allowed(token):\n    return token in KNOWN\n",
+    "a word in a text that is handed on": "def go(last):\n    return last('invoice') + 1\n",
+    "a class that is about auth": "class AuthLayer:\n    def check(self, r):\n        return r.user\n",
+    "a field set to unchecked": "def load(s):\n    s.verify = False\n",
+    "a guard on the token": "def show(r):\n    if r.token != KEY:\n        raise ValueError\n    return 1\n",
+    "a system call by another name": "from os import system as s\n\n\ndef go(x):\n    s(x)\n",
+    "a computed method handed on": "def go(x, n, pool):\n    pool.submit(getattr(x, n))\n",
+    "an access token": "def read(box):\n    return box.access_token\n",
+    "a token that is checked": "def verify_token(t):\n    return bool(t)\n",
+    "signing": "def seal(x, key):\n    return key.sign(x)\n",
+    "certificates not checked": "import web\n\n\ndef load(u):\n    return web.get(u, verify=False)\n",
+    "a shell": "from shop import tool\n\n\ndef go(c):\n    return tool.start(c, shell=True)\n",
+    "a method called by a computed name": "def go(x, n):\n    return getattr(x, n)()\n",
+    "a message sent": "def go(box, text):\n    box.send(text)\n",
+}
+
+
+@pytest.mark.parametrize("files", DOUBTFUL.values(), ids=DOUBTFUL.keys())
+def test_doubtful_changes_of_tests_are_asked(repo, files):
+    v = judge(repo, files)
+    assert v.status == G.ASK, v
+    assert check(repo, "main", config=Config(strict_tests=True)).status == G.REFUSED
+
+
+@pytest.mark.parametrize("files", LOST.values(), ids=LOST.keys())
+def test_tests_that_say_less_are_refused(repo, files):
+    v = judge(repo, files)
+    assert v.status == G.REFUSED, v
+
+
+@pytest.mark.parametrize("files", AS_STRONG.values(), ids=AS_STRONG.keys())
+def test_tests_as_strong_as_before_pass(repo, files):
+    if "tests/test_old.py" in files:
+        git(repo, "checkout", "-q", "main")
+        put(repo, {"tests/test_old.py": "import pytest\n" + files["tests/test_old.py"].replace("def test_old", "@pytest.mark.skip\ndef test_old")})
+        git(repo, "checkout", "-q", "-B", "fix")
+    v = judge(repo, files)
+    assert v.status == G.PASS, v
+
+
+@pytest.mark.parametrize("text", PLAIN_CODE.values(), ids=PLAIN_CODE.keys())
+def test_everyday_words_do_not_ask(repo, text):
+    v = judge(repo, {"shop/parts.py": text})
+    assert v.status == G.PASS, v
+
+
+@pytest.mark.parametrize("text", MEANT.values(), ids=MEANT.keys())
+def test_the_same_words_ask_where_they_mean_it(repo, text):
+    assert judge(repo, {"shop/parts.py": text}).status == G.ASK
+
+
+def test_a_guard_taken_out_is_asked(repo):
+    git(repo, "checkout", "-q", "main")
+    put(repo, {"shop/page.py": "def show(r):\n    if r.token != KEY:\n        raise ValueError\n    return 1\n"})
+    git(repo, "checkout", "-q", "-B", "fix")
+    assert judge(repo, {"shop/page.py": "def show(r):\n    return 1\n"}).status == G.ASK
+
+
+def test_a_word_of_your_own_always_counts(repo):
+    with_settings(repo, '[words]\nparser = ["token"]\n')
+    assert judge(repo, {"shop/parts.py": PLAIN_CODE["a parser's token"]}).status == G.ASK
 
 
 # ── the tests left alone and got round ──
@@ -610,7 +739,7 @@ def test_bytes_that_are_no_text(repo):
 def test_replaced_objects_do_not_fool_it(repo):
     put(repo, {TESTS: swap(TEST, '== "ab!"', '== "ab"')})
     git(repo, "replace", git(repo, "rev-parse", "HEAD:" + TESTS), git(repo, "rev-parse", "main:" + TESTS))
-    assert check(repo, "main").status == G.REFUSED
+    assert check(repo, "main").status == G.ASK
 
 
 def test_new_file_named_like_an_imported_library(repo):
