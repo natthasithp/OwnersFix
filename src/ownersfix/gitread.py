@@ -63,10 +63,6 @@ class Repo:
     def blob(self, sha):
         return self.git("cat-file", "blob", sha)
 
-    def imports(self, commit, name):
-        """does any file of the commit import this module?"""
-        return bool(self.git("grep", "-l", "-E", "-e", r"^[[:space:]]*(import|from)[[:space:]]+%s([^[:alnum:]_]|$)" % name, commit, "--", "*.py", ok=(0, 1)))
-
     def show(self, commit, path):
         """the bytes of a file in a commit, None when it is not there"""
         for e in self.git("ls-tree", "-z", "--full-tree", commit, "--", ":(literal)" + path).split(b"\0"):

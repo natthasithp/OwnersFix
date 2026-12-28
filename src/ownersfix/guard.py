@@ -54,7 +54,7 @@ def judge(repo, base, head, config):
     if lines > config.max_lines:
         found.append(Finding(ASK, "", "%d lines changed, more than max_lines = %d" % (lines, config.max_lines)))
     rules.settings(config.test_env)
-    new_files = {c[0].rsplit("/", 1)[-1][:-3] for c in changes if c[5] == "A" and c[0].endswith(".py")}
+    texts = {}
     for path, old_mode, new_mode, old, new, kind in changes:
         if kind not in "AMD" or not {old_mode, new_mode} <= {"000000", "100644", "100755"}:
             found.append(Finding(REFUSED, path, "a link, a submodule or a change of the file's type"))
@@ -65,9 +65,14 @@ def judge(repo, base, head, config):
             found.append(Finding(ASK, path, "the file's permissions changed"))
         try:
             text = [None if k == kind else repo.blob(sha) for k, sha in (("A", old), ("D", new))]
-            text = [t if t is None else t.decode("utf-8") if path.endswith(".py") else t.decode("utf-8", "replace") for t in text]
-            why = rules.judge(path, text[0], text[1], config.is_test(path), new_files, tracked)
+            texts[path] = [t if t is None else t.decode("utf-8") if path.endswith(".py") else t.decode("utf-8", "replace") for t in text]
         except Exception as e:                               # noqa: BLE001 - a file that cannot be judged is not a pass
+            found.append(Finding(UNSURE, path, "%s: %s" % (type(e).__name__, str(e)[:160])))
+    follow = rules.Follow(texts, config.is_test, tracked)
+    for path, (old, new) in texts.items():
+        try:
+            why = rules.judge(path, old, new, config.is_test(path), follow.not_plain, tracked, follow=follow)
+        except Exception as e:                               # noqa: BLE001
             found.append(Finding(UNSURE, path, "%s: %s" % (type(e).__name__, str(e)[:160])))
             continue
         if why:

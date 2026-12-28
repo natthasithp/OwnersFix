@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0
+
+Stops fewer good fixes; the numbers are in "What it cannot do" in the README. Settings, answers and exit codes are the same.
+
+- **The tests may follow the code:** a function or class of the product that got another name, or moved to another file, may be called there when it is gone
+  under its old name. A helper of the tests may move to its own file unchanged, with all it uses.
+- **New cases** pass anywhere in a `parametrize` list and at the end of a loop that only checks each case.
+- **New tests** may be async, keep things in their own classes (`self.sent.append(...)`), use a decorator from `mock`, `contextlib`, `dataclasses` or a pytest mark,
+  and import a new file of the same fix when that file changes nothing outside itself.
+- **Names** may be used again when the next old line gives them a new value itself.
+- Imports in another order, a helper moved within its file, docstrings, type hints and a fixed text behind an `assert` are no change any more.
+- New refusals: a class that keeps a list of the file as its own, a base class or a dynamic name that brings an old list along, a new method put to work on the
+  product, `monkeypatch` handed in by `parametrize`, a hint that runs code, a module handed on to a function, an import of an old name from another module.
+- `tests/test_attacks.py` holds 215 attacks by a second AI; the 29 that still pass are named there.
+- A good fix may still be stopped, and another expected value in an old test always is.
+
 ## 0.3.0
 
 One set of rules, half the code (1,252 lines instead of 2,954): the test rules are now the ones that guard one owner's own fixing robot every day.

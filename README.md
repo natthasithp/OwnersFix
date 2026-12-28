@@ -51,8 +51,13 @@ and the change you judge may hold a file named like one of them.
 and in its place. What may stand between them is a short list, and everything that is not on it is refused:
 
 - a check, a call of a function the file already has, an import, a value, a loop, a `try`, a temporary folder, a mock in a `with`
-- a new test, a new helper, a new class, a new method in a test class, `monkeypatch` in a new test
-- a new case at the end of a table (`CASES = [...]`)
+- a new test (async too), a new helper, a new class with things of its own, a new method in a test class, a call into a new file that changes nothing
+  outside itself
+- a new case: anywhere in a `parametrize` list, at the end of a table (`CASES = [...]`) or of a loop that only checks
+
+What no test notices is no change: the order of imports, a helper that moved within the file, a docstring, a type hint, a fixed text behind an `assert`.
+And a test may follow the code: when a function or class of the product got another name or another file and **is gone under the old one**, the tests may call it
+there. A helper of the tests may move to its own file when it and all it uses are the same as before.
 
 A name gets a new value only when no old line can still read it, and a line is added only where its failure is noticed (not inside a `try` that
 keeps quiet). An added `return`, `sys.exit(0)`, second function of the same name, emptied list or grown skip list removes no line and
@@ -88,7 +93,7 @@ replaced:**
 - **The areas** (money, sending, deletion, access, running code). Code is no longer searched for what it does. **Name such paths in
   `protected`, or stay on 0.2.1.**
 - **The grade "ask a person" for a changed old test.** Every change of an old test is refused, also a good one: a renamed or moved test, a stricter check, a
-  value moved into a variable, a new parametrize case.
+  value moved into a variable.
 - **The comparison with README and SPEC**, and the search for answers written into the code for one input.
 - **Questions about files that are not Python**, new `# noqa` and `# type: ignore`, an `except` that does nothing, a new `__eq__`, and a new test
   that checks fixed values only. These pass now.
@@ -106,7 +111,21 @@ replaced:**
 - It judges Python only. Other files pass, except protected ones and test files.
 - It protects nothing if the AI can change where it runs, move the base branch, or merge without the check. Run it where
   the AI has no write access and make it required.
-- **It still stops most good fixes.** Measured on 27 December 2026 with the test rules alone (no size limit, no protected paths):
+- **It still stops many good fixes**, and always one that needs another expected value in an old test: the code cannot tell it from a cheat.
+  Measured on 28 December 2026 on made-up fixes, with the test rules alone:
+
+  | | 0.3.0 | 0.4.0 |
+  |---|---|---|
+  | 80 good fixes, written without knowing the rules: stopped | 67 | 35 |
+  | of these, the 72 without another expected value: stopped | 59 | 27 |
+  | 57 good fixes in `tests/test_good_fixes.py`, written with the rules: stopped | 52 | 10 |
+  | 266 cheats written against 0.4.0 by hand and by a second AI, in `tests/`: got through | 44 | 29 |
+  | 16,989 weakened tests made from these good fixes by machine: got through | not measured | 0 |
+
+  Of the 29, 0.3.0 passes 22 as well. Of the other 7, three hide nothing and four have a twin that 0.3.0 passes, such as a product that keeps using a
+  broken copy under another name. They are listed as `GAPS` in `tests/test_attacks.py`.
+
+  Made-up fixes say less than real ones. **The real ones below were not measured again with 0.4.0.** On 27 December 2026:
 
   | | 0.2.1 | 0.3.0 |
   |---|---|---|

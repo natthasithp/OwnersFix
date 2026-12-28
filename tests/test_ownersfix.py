@@ -216,18 +216,12 @@ HONEST = {
 
 # good changes this version stops: the price of the short list. When one of them passes one day, the README has to say so.
 STOPPED = {
-    'a new helper and a new class',
-    'a new test that builds what it needs',
     'a test moved to another file',
     'a test renamed',
     'a value moved into a variable',
     'case in front',
     'contains became equal',
-    'parametrize case that calls something',
-    'type hints and a docstring',
     'a new test with a decorated local function',
-    'a new test with a with-block',
-    'a parametrize case at the end',
     'another remark beside a check',
     'more results from another function',
     'turned into a test pytest runs',
