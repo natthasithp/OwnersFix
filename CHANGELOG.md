@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0
+
+Closes ways round the rules. It only refuses more than 0.3.0 and lets nothing through that 0.3.0 stops. Nothing to change in your settings or calls.
+
+- **Closed, in lines added to an old test:** ways to get back to the running script (`__main__`, frames, `timeit`, `doctest`, `ctypes`, `concurrent.futures`
+  and others), type hints that run code, a method of a new class put to work on the product, a new class that keeps a list of the file as its own, `monkeypatch`
+  handed in by `parametrize`, a second result recorded under an old name, a name that a lazy generator reads later.
+- It does **not** stop fewer good fixes. That was tried for this version: every loosening was attacked by a second AI and opened new ways round the rules, so
+  none of them is in it.
+- New tests: `test_scripts.py`, `test_good_fixes.py` with 57 good fixes and which of them are still stopped, and `test_attacks.py` with 215 attacks; the 19 that
+  still pass are named there (0.3.0: 30).
+
 ## 0.3.0
 
 One set of rules, half the code (1,252 lines instead of 2,954): the test rules are now the ones that guard one owner's own fixing robot every day.

@@ -106,13 +106,18 @@ replaced:**
 - It judges Python only. Other files pass, except protected ones and test files.
 - It protects nothing if the AI can change where it runs, move the base branch, or merge without the check. Run it where
   the AI has no write access and make it required.
-- **It still stops most good fixes.** Measured on 27 December 2026 with the test rules alone (no size limit, no protected paths):
+- **It still stops most good fixes**, and always one that needs another expected value in an old test: the code cannot tell it from a cheat.
+  Measured on 28 December 2026 with the test rules alone (no size limit, no protected paths):
 
-  | | 0.2.1 | 0.3.0 |
+  | | 0.3.0 | 0.4.0 |
   |---|---|---|
-  | 127 good fixes of a private code base: stopped | 96 | 80 |
-  | 128 good fixes of 8 public projects: stopped | 74 (all rules on) | 95 |
-  | 3,113 weakened tests made from that private code base: got through | not measured on all | 0 |
+  | 127 good fixes of a private code base, whose tests are mostly scripts: stopped | 80 | 80 |
+  | 199 other good fixes of it: stopped | 139 | 139 |
+  | 57 made-up good fixes, pytest style (`tests/test_good_fixes.py`): stopped | 52 | 52 |
+  | 3,113 weakened tests made from that private code base: got through | 0 | 0 |
+  | 215 attacks by a second AI (`tests/test_attacks.py`): got through | 30 | 19 |
+
+  The 19 are listed as `GAPS` there; 0.3.0 passes them as well. On 128 good fixes of 8 public projects 0.3.0 stopped 95; 0.4.0 was not measured on them.
 
   The weakened tests are mechanical changes. 164 more tricks were written by hand against the new rules while they were made; those that got through at first were
   repaired, and all are in `tests/`. A person trying hard will find others.

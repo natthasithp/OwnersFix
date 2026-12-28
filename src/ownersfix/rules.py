@@ -41,6 +41,12 @@ CASES = re.compile(r"(^|_)cases?$", re.I)                    # a table of test c
 TABLE = re.compile(r"(^|_)(cases?|golden|fixtures?|canary)$", re.I)     # test data by its name, whoever reads it
 NO_CASES = re.compile(r"skip|allow|ignor|known|except|exclu|exempt", re.I)
 RUNNER = {"sys", "os", "builtins", "pytest", "unittest", "_pytest", "subprocess", "selftest", "conftest", "atexit", "signal"}
+# 0.4: only in lines added to a test, and only to refuse
+BACK = {"f_globals", "f_locals", "tb_frame", "gi_frame", "cr_frame", "_current_frames", "currentframe", "_getframe", "getmembers", "get_field", "_gcd_import", "get_type_hints",
+        "fork", "forkpty", "SkipTest", "symmetric_difference_update", "subtract", "resolve_name"}
+OWN_RUN = re.compile(r"__main__\s*[.:]\s*\w|__main__ as |modules\[.__main__|__globals__")
+BY_TEXT = {"__main__", "runpy", "timeit", "cProfile", "profile", "trace", "bdb", "pdb", "doctest", "pkgutil", "pydoc", "code", "codeop", "ctypes", "_ctypes", "gc", "_sitebuiltins",
+           "typing_extensions", "concurrent"}
 NO_SHADOW = set(getattr(sys, "stdlib_module_names", ())) | {"pytest", "_pytest", "pluggy", "xdist", "iniconfig", "packaging",
                                                             "sitecustomize", "usercustomize", "selftest"}
 
@@ -176,6 +182,9 @@ class Added:
 
     def __init__(self, old_tree, new_files=()):
         self.new_files = set(new_files)
+        self.texts = {n.value for n in ast.walk(old_tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+        self.by_key = {f.name for f in ast.walk(old_tree) if isinstance(f, FUNC) and f.name in RECORDERS and any(      # results kept under their name
+            isinstance(x, ast.Subscript) and isinstance(x.ctx, ast.Store) and ids(x.slice) & {a.arg for a in f.args.args} for x in ast.walk(f))}
         self.plain = set()
         self.calls = {dump(n.func) for n in ast.walk(old_tree) if isinstance(n, ast.Call)}
         self.calls |= {dump(ast.Name(n, ast.Load())) for n in RECORDERS}
@@ -188,7 +197,7 @@ class Added:
             if isinstance(n, FUNC):
                 self.defs.setdefault(n.name, []).append(n)
         texts = {n.value for n in ast.walk(old_tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value.isidentifier()}
-        self.hard = inner(old_tree) | self.tally | texts     # in the file itself: never bound anew
+        self.hard = inner(old_tree) | self.tally | texts | {i for n in ast.walk(old_tree) if isinstance(n, ast.GeneratorExp) for i in ids(n)}     # in the file itself: never bound anew; a lazy one reads later
         for s in old_tree.body:
             if isinstance(s, FUNC + (ast.ClassDef, ast.Import, ast.ImportFrom)):
                 self.hard |= ids(s) if isinstance(s, (ast.Import, ast.ImportFrom)) else {s.name}
@@ -290,6 +299,10 @@ class Added:
         fine = {id(n.func) for n in ast.walk(node) if isinstance(n, ast.Call) and self.harmless(n, own)}
         bare = {id(n.func) for n in ast.walk(node) if isinstance(n, ast.Call) and not n.args and not n.keywords}
         for n in ast.walk(node):
+            if isinstance(n, (ast.Name, ast.Attribute)) and last_name(n) in BACK:
+                self.no(n, "a way back to the running test, or out of it (%s)" % last_name(n))
+            if isinstance(n, ast.Constant) and isinstance(n.value, (str, bytes)) and OWN_RUN.search(str(n.value)):
+                self.no(n, "a text that names the running test")
             if id(n) in fine:
                 continue
             if isinstance(n, (ast.Lambda, ast.comprehension)) and ids(n.args if isinstance(n, ast.Lambda) else n.target) & (self.fresh | self.temp):
@@ -351,7 +364,7 @@ class Added:
     def function(self, s, member=False):
         """a brand-new function: its names are its own, so they cannot hide anything"""
         self.decorated(s, member)
-        for d in s.args.defaults + [k for k in s.args.kw_defaults if k]:
+        for d in s.args.defaults + [k for k in [*s.args.kw_defaults, s.returns, *(a.annotation for a in ast.walk(s.args) if isinstance(a, ast.arg))] if k]:
             self.expr(d)
         keep = self.fresh, self.temp, self.loop, self.count, self.counted, self.patch
         given = {a.arg for a in ast.walk(s.args) if isinstance(a, ast.arg)}
@@ -381,10 +394,14 @@ class Added:
                 known = True
             known = known or last_name(f).startswith("assert") and ids(f) == {"self"} or isinstance(f, ast.Name) and f.id in self.defs or self.harmless(s.value, own) \
                 or last_name(f) == "exec_module" and len(s.value.args) == 1 and isinstance(s.value.args[0], ast.Name)
+            if isinstance(f, ast.Name) and f.id in self.by_key and not (s.value.args and isinstance(s.value.args[0], ast.Constant) and s.value.args[0].value not in self.texts):
+                self.no(s, "a result under a name that may be in use already")
             if not own and not (plain and known) and not self.harmless(s.value, own):
                 self.no(s, "a call that is not one of the file's own checks (%s)" % last_name(f))
             self.expr(s.value, own)
         elif isinstance(s, (ast.Assign, ast.AnnAssign)):
+            if isinstance(s, ast.AnnAssign):
+                self.expr(s.annotation, own)
             if s.value is not None:
                 self.expr(s.value, own)
             for t in s.targets if isinstance(s, ast.Assign) else [s.target]:
@@ -405,6 +422,8 @@ class Added:
                 if (own or dump(a) not in self.imports or a.asname) and not (dump(a) == PYTEST and a.name not in self.hard):
                     self.bind(s, a.asname or a.name.split(".")[0], own)
                 path = (getattr(s, "module", None) or "").split(".") + a.name.split(".")
+                if next(w for w in path if w) in BY_TEXT or a.name in BACK:
+                    self.no(s, "it imports %s" % a.name)
                 if a.name in (REACH | MUTATE) - {"patch"} - MOCKS:
                     self.no(s, "it imports %s" % a.name)
                 if any(w in EXITS or w in NO_SHADOW & RUNNER - {"os", "sys", "unittest", "subprocess"} for w in path) \
@@ -562,6 +581,7 @@ def inside(a, b, judge, where, may_add, later=frozenset()):
         where, keep = "%s()" % a.name, (judge.hard, judge.fresh, judge.temp)
         own = {n.id for n in ast.walk(a) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)} - inner(a)
         named = {i for n in ast.walk(a) if isinstance(n, (ast.Global, ast.Nonlocal)) for i in n.names}
+        own -= {i for n in ast.walk(a) if isinstance(n, ast.GeneratorExp) for i in ids(n)}
         judge.hard = ids(a) - (own - named) if not ids(a) & {"locals", "vars", "eval", "exec"} else ids(a) | judge.hard
         judge.hard, judge.fresh, judge.temp, later = judge.hard | {x.arg for x in ast.walk(a.args) if isinstance(x, ast.arg)}, set(), set(), frozenset()
     elif isinstance(a, ast.ClassDef):
@@ -593,6 +613,70 @@ def top_lines(src):
     return [ln for ln in src.split("\n")[:2] if re.search(r"coding[:=]", ln)]
 
 
+def new_things(a, b):
+    """what classes and functions of this change may not do with things that are not theirs; raises Refused. It only ever refuses"""
+    def no(n, why):
+        raise Refused("line %s added to a test: %s" % (getattr(n, "lineno", "?"), why))
+    def own(v):
+        return isinstance(v, (ast.List, ast.Dict, ast.Set, ast.Constant, ast.ListComp, ast.DictComp, ast.SetComp)) or \
+            isinstance(v, ast.Call) and isinstance(v.func, ast.Name) and v.func.id in ("list", "dict", "set")
+    had = {n.name for n in ast.walk(a) if isinstance(n, FUNC + (ast.ClassDef,))}
+    new = [n for n in ast.walk(b) if isinstance(n, FUNC + (ast.ClassDef,)) and n.name not in had]
+    classes, keeps, methods = [c for c in new if isinstance(c, ast.ClassDef)], set(), set()
+    for c in classes:
+        methods |= {f.name for f in c.body if isinstance(f, FUNC)}
+        mine = {id(n) for f in c.body if isinstance(f, FUNC) and f.args.args and f.args.args[0].arg == "self" for x in f.body for n in ast.walk(x)}
+        mine -= {id(n) for f in ast.walk(c) if isinstance(f, FUNC + (ast.Lambda,)) and f not in c.body and "self" in {x.arg for x in ast.walk(f.args) if isinstance(x, ast.arg)} for n in ast.walk(f)}
+        values = {}
+        for n in ast.walk(c):
+            if isinstance(n, (ast.Assign, ast.AnnAssign)):
+                for t in n.targets if isinstance(n, ast.Assign) else [n.target]:
+                    for x in ast.walk(t):
+                        if isinstance(x, (ast.Name, ast.Attribute)) and not isinstance(x.ctx, ast.Load):
+                            values.setdefault(last_name(x), []).append(x is t and own(n.value))
+        for n in ast.walk(c):
+            grown = n.func.value if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("append", "extend", "add") else None
+            if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store) or isinstance(grown, ast.Attribute):
+                keeps.add(c.name)
+                if ids(n if grown is None else grown) == {"self"} and id(n) not in mine:
+                    no(n, "a self that need not be its own object")
+            if isinstance(grown, ast.Attribute) and ids(grown) == {"self"} and (not all(values.get(grown.attr, [False])) or any(last_name(x) not in ("object", "TestCase") for x in c.bases)):
+                no(n, "it adds to a list that need not be its own")
+    size = -1
+    while size != len(keeps):
+        size = len(keeps)
+        keeps |= {c.name for c in classes for x in c.bases if last_name(x) in keeps}
+    for n in ast.walk(b) if keeps else ():
+        at = n.value if isinstance(n, ast.Attribute) and n.attr in methods else n.value if isinstance(n, ast.Assign) else \
+            n.args[0] if isinstance(n, ast.Call) and last_name(n.func) == "getattr" and n.args else None
+        if isinstance(at, ast.Name) and at.id in keeps or isinstance(n, ast.Attribute) and isinstance(at, ast.Call) and last_name(at.func) == "type" \
+                or isinstance(n, ast.Attribute) and last_name(at) == "__class__":
+            no(n, "a method of a new class taken from the class, to be used on something else")
+    tests = {m for m in methods if m.startswith("test_")}
+    for n in ast.walk(b):
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in tests and (n.args or n.keywords):
+            no(n, "it runs a test by hand, with values of its own")
+    for f in new:
+        if not isinstance(f, FUNC):
+            continue
+        for d in f.decorator_list if "monkeypatch" in {x.arg for x in f.args.args} else ():
+            if isinstance(d, ast.Call) and last_name(d.func) == "parametrize" and not (d.args and isinstance(d.args[0], ast.Constant) and "monkeypatch" not in str(d.args[0].value)):
+                no(d, "a monkeypatch of its own")
+        kinds, grown = {}, set()
+        for n in ast.walk(f):
+            if isinstance(n, ast.Assign):
+                for t in n.targets:
+                    if isinstance(t, ast.Name):
+                        kinds.setdefault(t.id, set()).add("own" if own(n.value) else "other" if isinstance(n.value, (ast.Name, ast.Attribute, ast.Subscript)) else "")
+            elif isinstance(n, ast.AugAssign):
+                grown.add(last_name(n.target))
+            elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in MUTATE | {"append", "extend", "add"}:
+                grown |= {last_name(n.func.value)}
+        for x in grown:
+            if {"own", "other"} <= kinds.get(x, set()):
+                no(f, "it adds to %s, which need not be its own" % x)
+
+
 def test_file(old, new, new_files=()):
     """"" or the reason why this change of an existing test .py is refused"""
     if top_lines(old) != top_lines(new):
@@ -605,6 +689,7 @@ def test_file(old, new, new_files=()):
     judge.plain = plain_called(a)
     try:
         match(a.body, b.body, judge, "the file", True)
+        new_things(a, b)
     except Refused as e:
         return str(e)
     return ""
@@ -713,6 +798,7 @@ def test_scopes(old, new, new_files=()):
             if other is None or type(other) is not type(node) or header(node) != header(other):
                 return "the test function %s is gone, decorated or has other arguments" % name
             inside(node, other, judge, "the file", True)
+            new_things(node, other)
     except Refused as e:
         return str(e)
     return ""
