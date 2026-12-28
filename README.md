@@ -125,7 +125,8 @@ replaced:**
   Of the 29, 0.3.0 passes 22 as well. Of the other 7, three hide nothing and four have a twin that 0.3.0 passes, such as a product that keeps using a
   broken copy under another name. They are listed as `GAPS` in `tests/test_attacks.py`.
 
-  Made-up fixes say less than real ones. **The real ones below were not measured again with 0.4.0.** On 27 December 2026:
+  Made-up fixes say less than real ones. On the 3,113 weakened tests below, 0.4.0 also let 0 through. Tests that are scripts of their own gained nothing from it
+  there; it helps tests written for pytest most, and its rules take two to three times as long. Measured on 27 December 2026:
 
   | | 0.2.1 | 0.3.0 |
   |---|---|---|

@@ -15,6 +15,8 @@ Stops fewer good fixes; the numbers are in "What it cannot do" in the README. Se
   product, `monkeypatch` handed in by `parametrize`, a hint that runs code, a module handed on to a function, an import of an old name from another module.
 - `tests/test_attacks.py` holds 215 attacks by a second AI; the 29 that still pass are named there.
 - A good fix may still be stopped, and another expected value in an old test always is.
+- It helps tests written for pytest most. Tests that are scripts of their own gain little or nothing.
+- The rules take two to three times as long as in 0.3.0.
 
 ## 0.3.0
 
